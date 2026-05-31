@@ -1,0 +1,8 @@
+{
+  "published_at": "2026-05",
+  "changes": [
+    "Version initiale du player : play / pause / seek / boucle, deux ffmpeg séparés (vidéo + audio) pour un pacing temps réel."
+  ],
+  "fixes": [],
+  "known_bugs": []
+}

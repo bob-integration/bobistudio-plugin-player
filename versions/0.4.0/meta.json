@@ -1,0 +1,13 @@
+{
+  "published_at": "2026-05",
+  "changes": [
+    "Lecteur de fichier média / URL produisant un shm vidéo YUV + un shm audio 8ch dans le format du pipeline MXL.",
+    "Sortie chroma alignée sur le pipeline (420 / 422 / 444), 422 par défaut.",
+    "Liste des médias disponibles sous /mnt/media (volume partagé)."
+  ],
+  "fixes": [],
+  "known_bugs": [
+    "Pas de notion de position / durée : seek aveugle en secondes.",
+    "Une seule sortie, pas de playlist ni de marques In/Out."
+  ]
+}

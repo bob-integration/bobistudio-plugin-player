@@ -1,0 +1,20 @@
+{
+  "published_at": "2026-05-30",
+  "changes": [
+    "Playlist déplacée dans la colonne principale (plus de place) ; aperçu déplacé dans la colonne latérale.",
+    "Playlist en tableau « rundown » à colonnes configurables (sélecteur Colonnes, mémorisé localStorage) : Clip, TC Début, TC Fin, Durée, Antenne Début/Fin (cumulatif), Transition suivante, Loop, État.",
+    "Entrées de playlist enrichies (objet {fichier, in, out, loop, transition}) : marques In/Out par clip éditables (TC), pilotant le sous-clip à la lecture.",
+    "Loop par clip : reboucle ce clip au lieu d'enchaîner ; transition suivante par clip (cut/dissolve/fade/wipe).",
+    "Colonnes TC Antenne Début/Fin calculées en cumulatif à partir des durées des clips.",
+    "Durée des clips de la playlist probée en tâche de fond (non bloquant pour /state)."
+  ],
+  "fixes": [
+    "Déplacer la tête de lecture (scrub) ne relance plus la lecture : l'état de transport est préservé (en pause, affiche l'image à la nouvelle position via cue).",
+    "Charger un clip de la playlist (double-clic) le cale sur sa 1re image en pause au lieu de lancer la lecture ; le bouton TAKE met à l'antenne (lecture)."
+  ],
+  "known_bugs": [
+    "Transition suivante : seul « cut » est réellement appliqué (dissolve/fade/wipe nécessitent un mixer/overlap de deux décodages — non supporté par le player seul) ; les autres valeurs sont mémorisées mais traitées comme un cut.",
+    "Le TC d'antenne cumulatif suppose une lecture séquentielle sans transition à recouvrement (les transitions à durée ne sont pas déduites du cumul).",
+    "Voir aussi les bugs connus de la 0.5.0 (reverse non supporté, hoquet au changement de vitesse/seek, position estimée par comptage de frames, lip-sync aval streamer)."
+  ]
+}

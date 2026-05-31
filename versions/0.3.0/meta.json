@@ -1,0 +1,8 @@
+{
+  "published_at": "2026-05",
+  "changes": [
+    "Avertissement quand le format natif de la source diffère de la sortie configurée (scale / cadence = coût CPU par image)."
+  ],
+  "fixes": [],
+  "known_bugs": []
+}

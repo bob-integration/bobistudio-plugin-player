@@ -1,0 +1,217 @@
+/* ── Player broadcast — panneau de régie. Scopé sous .plb. ───────────────── */
+.plb { display:flex; flex-direction:column; gap:14px; color:var(--text); }
+
+/* Source */
+.plb-source { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.plb-source .plb-files { flex:2 1 220px; }
+.plb-source .plb-file  { flex:3 1 260px; }
+.plb-source select, .plb-source input {
+    background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft);
+    border-radius:var(--radius-small); padding:7px 10px; }
+.plb .btn { margin:0; }
+/* Le style des boutons secondaires (fond transparent + texte theme-aware + hover
+   bg-hover) est désormais porté par base.css .btn — plus d'override ici. */
+
+/* Grille : colonne principale + side */
+.plb-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,300px); gap:14px; align-items:start; }
+@media (max-width:880px){ .plb-grid { grid-template-columns:1fr; } }
+.plb-main { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.plb-side { display:flex; flex-direction:column; gap:12px; }
+
+/* ── Écran timecode (afficheur de régie) ─────────────────────────────────── */
+/* Surface = couche la plus profonde du thème (bg-input) : reste lisible en
+   default / light / studio. Flat + border 1px, pas de glow (règle Calme). */
+.plb-screen {
+    background:var(--bg-input);
+    border:1px solid var(--border-soft); border-radius:var(--radius); padding:14px 16px; }
+.plb-screen-top { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px; }
+.plb-clip { font-family:var(--font-mono); font-size:0.8em; color:var(--text-muted);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:60%; }
+/* État : style aligné sur les status badges maison (mono, bas-de-casse, couples de statut). */
+.plb-state { font-family:var(--font-mono); font-size:0.72em; font-weight:600; letter-spacing:0.3px;
+    padding:2px 8px; border-radius:3px; text-transform:lowercase; background:var(--bg-hover); color:var(--text-muted); }
+.plb-state[data-st="play"] { background:var(--status-running-bg); color:var(--status-running-fg); }
+.plb-state[data-st="pause"]{ background:var(--status-warning-bg); color:var(--status-warning-fg); }
+.plb-state[data-st="cue"]  { background:var(--accent-soft); color:var(--accent); }
+.plb-state[data-st="eof"]  { background:var(--status-stopped-bg); color:var(--status-stopped-fg); }
+
+.plb-tc-row { display:flex; align-items:baseline; justify-content:space-between; gap:16px; }
+/* Position : grand mono, chiffres tabulaires (pas de saut), couleur = transport.
+   Le couplage TC↔statut réutilise les tokens de statut (règle Statut > Couleur). */
+.plb-tc-pos { font-family:var(--font-mono); font-weight:700; font-size:2.6em; line-height:1;
+    color:var(--text-strong); letter-spacing:0.02em; font-variant-numeric:tabular-nums; }
+.plb-screen[data-st="play"] .plb-tc-pos { color:var(--status-running-fg); }
+.plb-screen[data-st="eof"]  .plb-tc-pos { color:var(--status-stopped-fg); }
+.plb-tc-right { text-align:right; }
+.plb-tc-sub { font-family:var(--font-mono); font-size:0.72em; color:var(--text-muted); letter-spacing:0.06em; }
+.plb-tc-sub b { color:var(--text); font-weight:700; font-variant-numeric:tabular-nums; }
+.plb-tc-rem.tail-amber { color:var(--status-warning-fg); }
+.plb-tc-rem.tail-red   { color:var(--status-stopped-fg); }
+
+.plb-badges { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+.plb-badge { font-family:var(--font-mono); font-size:0.72em; color:var(--text-muted);
+    background:var(--bg-hover); border:1px solid var(--border-soft); border-radius:3px; padding:2px 7px;
+    font-variant-numeric:tabular-nums; }
+.plb-warn { margin:10px 0 0; font-size:0.82em; }
+
+/* ── Timeline ────────────────────────────────────────────────────────────── */
+.plb-timeline-wrap { display:flex; flex-direction:column; gap:8px; }
+.plb-timeline { position:relative; height:34px; background:var(--bg-input);
+    border:1px solid var(--border-soft); border-radius:5px; cursor:pointer; overflow:visible; outline:none; }
+.plb-timeline:focus-visible { border-color:var(--accent); }
+.plb-progress { position:absolute; top:0; left:0; height:100%; width:0;
+    background:var(--accent-soft); border-right:1px solid var(--accent); border-radius:5px 0 0 5px; }
+.plb-range { position:absolute; top:0; height:100%; background:var(--status-warning-bg);
+    border-left:1px solid var(--status-warning-fg); border-right:1px solid var(--status-warning-fg); }
+.plb-mark { position:absolute; top:-3px; height:40px; width:2px; background:var(--status-warning-fg); }
+.plb-mark::after { content:attr(data-l); position:absolute; top:-13px; left:-4px; font-size:0.6em;
+    font-family:var(--font-mono); color:var(--status-warning-fg); }
+.plb-playhead { position:absolute; top:-4px; height:42px; width:2px; background:var(--accent);
+    border-radius:2px; transform:translateX(-1px); pointer-events:none; }
+.plb-tl-tc { position:absolute; bottom:calc(100% + 5px); transform:translateX(-50%);
+    background:var(--bg-input); border:1px solid var(--border); border-radius:3px;
+    padding:1px 5px; font-size:0.75em; font-family:var(--font-mono); white-space:nowrap;
+    pointer-events:none; z-index:5; }
+.plb-thumb img { display:block; width:160px; height:auto; border-radius:2px; }
+.plb-thumb-t { display:block; text-align:center; font-family:var(--font-mono); font-size:0.7em; color:var(--text-muted); }
+
+.plb-marks-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.plb-marks-info { font-family:var(--font-mono); font-size:0.74em; color:var(--text-muted); margin-left:auto; }
+
+/* ── Transport (pupitre) ─────────────────────────────────────────────────── */
+.plb-transport { display:flex; gap:6px; align-items:center; flex-wrap:wrap;
+    background:var(--bg-elev); border:1px solid var(--border-soft); border-radius:8px; padding:10px; }
+.plb .tr { min-width:42px; min-height:38px; padding:6px 10px; font-size:1em; margin:0;
+    background:var(--bg-input); color:var(--text); border:1px solid var(--border);
+    border-radius:var(--radius-small); cursor:pointer; font-family:var(--font-base);
+    transition:background .12s, border-color .12s, color .12s; }
+.plb .tr:hover { filter:brightness(1.12); }
+.plb .tr:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.plb .tr-wide { font-weight:600; font-size:0.82em; letter-spacing:0.04em; }
+.plb .tr-play.on { background:var(--status-running-bg); color:var(--status-running-fg); border-color:var(--status-running-fg); }
+.plb .tr-pause.on { background:var(--status-warning-bg); color:var(--status-warning-fg); border-color:var(--status-warning-fg); }
+.plb-loop-lbl { font-size:0.78em; color:var(--text-muted); }
+.plb-spacer { flex:1; }
+.plb-speed-grp { display:inline-flex; gap:3px; }
+.plb-speed-grp .plb-sp { min-height:30px; padding:4px 8px; font-size:0.76em;
+    font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
+.plb-speed-grp .plb-sp.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+.plb-end-action { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft);
+    border-radius:var(--radius-small); padding:6px 8px; font-size:0.8em; }
+.plb-end-action:focus-visible, .plb-col-trans select:focus-visible,
+.plb-source select:focus-visible, .plb-source input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+
+/* ── Aperçu ──────────────────────────────────────────────────────────────── */
+.plb-preview { border:1px solid var(--border-soft); border-radius:8px; overflow:hidden; background:var(--bg-elev); }
+.plb-preview-head { display:flex; align-items:center; gap:8px; padding:8px 12px; font-size:0.85em;
+    border-bottom:1px solid var(--border-soft); }
+.plb-preview-head span { font-weight:600; margin-right:auto; }
+.plb-preview-body { background:var(--bg-input); min-height:160px; display:flex; align-items:center; justify-content:center; }
+.plb-preview-body iframe { width:100%; aspect-ratio:16/9; border:0; display:block; }
+.plb-preview-ph { color:var(--text-muted); font-size:0.85em; }
+
+/* ── Panneaux latéraux ───────────────────────────────────────────────────── */
+.plb-panel { border:1px solid var(--border-soft); border-radius:8px; background:var(--bg-elev); }
+.plb-panel-head { display:flex; align-items:center; gap:8px; padding:9px 12px; font-size:0.85em;
+    font-weight:600; border-bottom:1px solid var(--border-soft); }
+.plb-pl-opts { margin-left:auto; display:flex; align-items:center; gap:6px; font-size:0.75em; color:var(--text-muted); font-weight:400; }
+
+/* Sélecteur de colonnes */
+.plb-cols-wrap { position:relative; }
+.plb-cols-btn { font-size:0.74em; padding:4px 9px; min-height:0; }
+.plb-cols-pop { position:absolute; right:0; top:calc(100% + 4px); z-index:10; min-width:170px;
+    background:var(--bg-elev); border:1px solid var(--border); border-radius:6px; padding:6px;
+    box-shadow:0 6px 20px rgba(0,0,0,0.4); display:flex; flex-direction:column; gap:1px; }
+.plb-cols-pop[hidden] { display:none; }
+
+/* Popover liste des playlists (réutilise le look du sélecteur de colonnes) */
+.plb-lists-wrap { position:relative; }
+.plb-lists-pop { position:absolute; right:0; top:calc(100% + 4px); z-index:10; min-width:200px; max-height:260px;
+    overflow:auto; background:var(--bg-elev); border:1px solid var(--border); border-radius:6px; padding:6px;
+    box-shadow:0 6px 20px rgba(0,0,0,0.4); display:flex; flex-direction:column; gap:1px; }
+.plb-lists-pop[hidden] { display:none; }
+.plb-lists-pop .plb-list-row { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:4px;
+    cursor:pointer; font-size:0.82em; color:var(--text); }
+.plb-lists-pop .plb-list-row:hover { background:var(--bg-hover); }
+.plb-lists-pop .plb-list-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.plb-lists-pop .plb-list-n { font-family:var(--font-mono); font-size:0.85em; color:var(--text-muted); }
+.plb-lists-pop .plb-list-empty { color:var(--text-muted); font-size:0.82em; padding:10px; text-align:center; }
+.plb-cols-pop label { display:flex; align-items:center; gap:7px; padding:4px 7px; border-radius:4px;
+    font-size:0.8em; cursor:pointer; color:var(--text); }
+.plb-cols-pop label:hover { background:var(--bg-hover); }
+.plb-cols-pop input { accent-color:var(--accent); }
+
+/* Playlist (table à colonnes configurables) */
+.plb-pl-scroll { max-height:300px; overflow:auto; }
+.plb-pl-table { width:100%; border-collapse:collapse; font-size:0.82em; }
+.plb-pl-table th { position:sticky; top:0; background:var(--bg-elev); text-align:left; font-weight:600;
+    color:var(--text-muted); padding:6px 8px; border-bottom:1px solid var(--border-soft); white-space:nowrap; }
+.plb-pl-table td { padding:5px 8px; border-bottom:1px solid var(--border-soft); white-space:nowrap; }
+.plb-pl-table tbody tr { cursor:pointer; }
+.plb-pl-table tbody tr:hover { background:var(--bg-hover); }
+.plb-pl-table tbody tr.sel td { background:var(--bg-selected); }
+.plb-pl-table tbody tr.current td { background:var(--status-running-bg); }
+.plb-col-idx { font-family:var(--font-mono); color:var(--text-muted); width:1%; }
+.plb-col-name { max-width:0; width:99%; }
+.plb-col-name .plb-nm { display:block; overflow:hidden; text-overflow:ellipsis; }
+.plb-col-tc { font-family:var(--font-mono); color:var(--text); }
+.plb-col-tc.muted { color:var(--text-muted); }
+.plb-tc-cell { cursor:text; border-bottom:1px dotted var(--border); }
+.plb-tc-cell:hover { color:var(--accent); }
+.plb-tc-edit { width:78px; background:var(--bg-input); color:var(--text); border:1px solid var(--accent);
+    border-radius:3px; padding:2px 4px; font-family:var(--font-mono); font-size:0.95em; }
+.plb-col-trans select { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft);
+    border-radius:3px; padding:2px 4px; font-size:0.92em; }
+.plb-col-loop { text-align:center; }
+.plb-col-loop input { accent-color:var(--accent); cursor:pointer; }
+.plb-pl-tag { font-size:0.66em; padding:1px 5px; border-radius:3px; font-weight:700; }
+.plb-pl-tag.pgm { background:var(--status-running-bg); color:var(--status-running-fg); }
+.plb-pl-tag.pvw { background:var(--accent-soft); color:var(--accent); }
+.plb-pl-del { background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:1em; padding:0 4px; }
+.plb-pl-del:hover { color:var(--status-stopped-fg); }
+.plb-pl-empty { color:var(--text-muted); font-size:0.82em; padding:16px; text-align:center; }
+.plb-pl-foot { display:flex; gap:6px; padding:8px; border-top:1px solid var(--border-soft); }
+.plb-pl-foot .plb-take { margin-left:auto; }
+
+/* VU-mètres : zones vert→ambre→rouge prises sur les tokens de statut (3 thèmes).
+   Remplissage via transform scaleY (pas d'anim de propriété de layout). */
+.plb-meters { display:flex; gap:8px; padding:12px; justify-content:space-between; }
+.plb-meter { flex:1; display:flex; flex-direction:column; align-items:center; gap:5px; }
+.plb-meter-bar { position:relative; width:14px; height:120px; background:var(--bg-input);
+    border:1px solid var(--border-soft); border-radius:3px; overflow:hidden; }
+.plb-meter-fill { position:absolute; bottom:0; left:0; width:100%; height:100%; transform:scaleY(0);
+    transform-origin:bottom;
+    background:linear-gradient(0deg, var(--status-running-fg) 0%, var(--status-running-fg) 60%,
+        var(--status-warning-fg) 80%, var(--status-stopped-fg) 100%);
+    transition:transform 0.08s linear; }
+.plb-meter-peak { position:absolute; left:0; width:100%; height:2px; background:var(--text-strong); opacity:0.8; bottom:0; }
+.plb-meter-ch { font-family:var(--font-mono); font-size:0.66em; color:var(--text-muted); }
+.plb-meter-btns { display:flex; flex-direction:column; gap:2px; }
+.plb-meter-btns button { font-family:var(--font-mono); font-size:0.6em; padding:1px 4px; min-height:0; margin:0;
+    border:1px solid var(--border-soft); border-radius:2px; background:var(--bg-input); color:var(--text-muted); cursor:pointer; }
+.plb-meter-btns button.on[data-k="m"] { background:var(--status-stopped-bg); color:var(--status-stopped-fg); border-color:var(--status-stopped-fg); }
+.plb-meter-btns button.on[data-k="s"] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); }
+
+/* Switch générique (pas dispo en base.css comme classe .switch) */
+.plb .switch { position:relative; display:inline-block; width:34px; height:18px; flex:0 0 auto; }
+.plb .switch input { opacity:0; width:0; height:0; }
+.plb .switch .slider { position:absolute; inset:0; background:var(--bg-input); border:1px solid var(--border);
+    border-radius:999px; transition:background 0.18s, border-color 0.18s; cursor:pointer; }
+.plb .switch .slider::before { content:''; position:absolute; top:1px; left:1px; width:14px; height:14px;
+    border-radius:50%; background:var(--text-muted); transition:transform 0.2s, background 0.18s; }
+.plb .switch input:checked + .slider { background:var(--accent-soft); border-color:var(--accent); }
+.plb .switch input:checked + .slider::before { background:var(--accent); transform:translateX(16px); }
+
+.plb-status { font-family:var(--font-mono); font-size:0.78em; color:var(--text-muted);
+    border-top:1px solid var(--border-soft); padding-top:8px; }
+
+.plb-meter-btns button:focus-visible, .plb-pl-del:focus-visible,
+.plb-meter-bar:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+
+/* Respecte le réflexe « aucune animation qui distrait du statut ». */
+@media (prefers-reduced-motion: reduce) {
+  .plb *, .plb *::before, .plb *::after { transition:none !important; animation:none !important; }
+}
+
+/* ── Monitor dédié — s'affiche dans .plb-preview-body ──────────────────────── */
+.plb-ded-panel { padding: 10px; }

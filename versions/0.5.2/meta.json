@@ -1,0 +1,16 @@
+{
+  "published_at": "2026-05-30",
+  "changes": [
+    "Export / import de playlists : enregistrer la playlist courante et en recharger une depuis le dossier partagé MEDIA_ROOT/Playlist (fichiers .json).",
+    "Endpoints /lists (liste des playlists disponibles), /savelist {name}, /loadlist {name}.",
+    "UI playlist : bouton « Enregistrer » (saisie du nom) et « Charger ▾ » (popover listant les playlists du dossier, avec nombre de clips)."
+  ],
+  "fixes": [
+    "Le popover de sélection des colonnes était toujours affiché (la règle CSS écrasait l'attribut hidden) — désormais masqué tant qu'on ne clique pas sur « Colonnes »."
+  ],
+  "known_bugs": [
+    "Le dossier MEDIA_ROOT/Playlist doit être accessible au container (volume média partagé monté) ; sinon export/import échouent (erreur remontée en toast).",
+    "Les chemins des clips dans une playlist exportée sont relatifs à MEDIA_ROOT : une playlist importée sur un autre montage suppose la même arborescence média.",
+    "Voir aussi les bugs connus des versions 0.5.1 et 0.5.0."
+  ]
+}

@@ -1,0 +1,539 @@
+// Player broadcast — control fragment. Registered on window.MXLPlugins["player"].
+// mount(el, vmid, ctx) is called by the Medias shell after control.html is injected.
+window.MXLPlugins = window.MXLPlugins || {};
+window.MXLPlugins["player"] = {
+  mount(el, vmid, ctx){
+    const toast = (ctx && ctx.toast) || (()=>{});
+    const inst  = (ctx && ctx.instance) || {};
+
+    const api = (path, body) => fetch(`/api/containers/${vmid}/plugin${path}`, {
+      method: body===undefined ? 'GET' : 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: body===undefined ? undefined : JSON.stringify(body||{})
+    });
+
+    const $  = s => el.querySelector(s);
+    const $$ = s => Array.from(el.querySelectorAll(s));
+
+    // Bannière projet
+    const projBanner   = $('.plb-project-banner');
+    const noProjBanner = $('.plb-noproject-banner');
+    if (inst.project) {
+      if (projBanner) { projBanner.style.display = ''; projBanner.querySelector('.plb-project-name').textContent = inst.project.name; }
+    } else {
+      if (noProjBanner) noProjBanner.style.display = '';
+    }
+    const status = $('.plb-status');
+
+    // ── état local ──────────────────────────────────────────────────────
+    let S = {};                       // dernier /state
+    let outFps = 25;                  // fps de sortie (pour les frames du TC)
+    let dragging = false;
+    let plSel = -1;                   // index sélectionné dans la playlist (≠ courant)
+    let audio = { mute:[], solo:[], gain:[] };
+    const A_CH = 8;
+
+    // Interpolation TC entre polls
+    let _tcBase=0, _tcBaseTime=0, _tcDur=0, _tcPlaying=false, _tcSpeed=1, _tcRaf=null;
+    function _tcTick(){
+      _tcRaf = null;
+      const posEl=$('.plb-tc-pos'), durEl=$('.plb-tc-dur'), remEl=$('.plb-tc-rem');
+      if(!posEl){ return; }
+      const elapsed = _tcPlaying ? (performance.now()-_tcBaseTime)/1000*_tcSpeed : 0;
+      const pos = _tcDur>0 ? Math.min(_tcBase+elapsed, _tcDur) : _tcBase+elapsed;
+
+      // TC
+      posEl.textContent = tc(pos);
+      durEl.textContent = _tcDur>0 ? tc(_tcDur) : '--:--:--:--';
+      if(_tcDur>0){
+        const rem=Math.max(0,_tcDur-pos);
+        remEl.textContent=tc(rem);
+        remEl.classList.toggle('tail-amber', rem<=10 && rem>3 && _tcPlaying);
+        remEl.classList.toggle('tail-red',   rem<=3 && _tcPlaying);
+      }
+
+      // Timeline
+      if(!dragging && _tcDur>0){
+        const r=Math.min(100, pos/_tcDur*100);
+        const prog=$('.plb-progress'), head=$('.plb-playhead');
+        if(prog) prog.style.width=r+'%';
+        if(head) head.style.left=r+'%';
+      }
+
+      if(_tcPlaying) _tcRaf = requestAnimationFrame(_tcTick);
+    }
+
+    function fmtSize(b){ return b>=1048576 ? (b/1048576).toFixed(1)+' Mo' : Math.max(1,Math.round(b/1024))+' Ko'; }
+    function pad(n,w=2){ return String(Math.floor(n)).padStart(w,'0'); }
+    function tc(sec){
+      sec = Math.max(0, sec||0);
+      const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60), s=Math.floor(sec%60);
+      let ff=Math.round((sec-Math.floor(sec))*outFps); if(ff>=outFps) ff=outFps-1;
+      return `${pad(h)}:${pad(m)}:${pad(s)}:${pad(ff)}`;
+    }
+
+    // ── liste de fichiers ───────────────────────────────────────────────
+    async function loadFiles(){
+      const sel = $('.plb-files'); const cur = sel.value;
+      try{
+        const data = await (await api('/files')).json();
+        sel.innerHTML = '<option value="">— fichiers disponibles ('+(data.files||[]).length+') —</option>';
+        (data.files||[]).forEach(f=>{
+          const o=document.createElement('option');
+          o.value=f.path; o.textContent=`${f.path} (${fmtSize(f.size)})`;
+          sel.appendChild(o);
+        });
+        if(cur) sel.value=cur;
+      }catch(e){ /* volume non monté / plugin down */ }
+    }
+
+    // ── timeline ────────────────────────────────────────────────────────
+    const tl = $('.plb-timeline');
+    function tlRatio(ev){
+      const r=tl.getBoundingClientRect();
+      return Math.min(1, Math.max(0, (ev.clientX-r.left)/r.width));
+    }
+    const tlTc = $('.plb-tl-tc');
+    function showTlTc(ev){
+      const dur=S.duration||0; if(!tlTc||dur<=0){ if(tlTc) tlTc.hidden=true; return; }
+      const ratio=tlRatio(ev), t=ratio*dur;
+      tlTc.hidden=false;
+      tlTc.style.left=(ratio*100)+'%';
+      tlTc.textContent=tc(t).slice(0,11);
+    }
+    tl.addEventListener('pointermove', ev=>{ if(!dragging) showTlTc(ev); });
+    tl.addEventListener('pointerleave', ()=>{ if(tlTc) tlTc.hidden=true; });
+    tl.addEventListener('pointerdown', ev=>{
+      const dur=S.duration||0; if(dur<=0) return;
+      dragging=true; tl.setPointerCapture(ev.pointerId);
+      const upd=e=>{ const ratio=tlRatio(e), t=ratio*dur;
+                     $('.plb-progress').style.width=(ratio*100)+'%';
+                     $('.plb-playhead').style.left=(ratio*100)+'%';
+                     if(tlTc){ tlTc.hidden=false; tlTc.style.left=(ratio*100)+'%'; tlTc.textContent=tc(t).slice(0,11); } };
+      upd(ev);
+      const move=e=>upd(e);
+      const up=async e=>{
+        dragging=false; tl.releasePointerCapture(ev.pointerId);
+        tl.removeEventListener('pointermove',move); tl.removeEventListener('pointerup',up);
+        if(tlTc) tlTc.hidden=true;
+        await api('/seek',{seconds:tlRatio(e)*dur}); setTimeout(refresh,400);
+      };
+      tl.addEventListener('pointermove',move); tl.addEventListener('pointerup',up);
+    });
+
+    // ── VU-mètres (construits une fois) ─────────────────────────────────
+    function buildMeters(){
+      const host=$('.plb-meters'); host.innerHTML='';
+      for(let c=0;c<A_CH;c++){
+        const m=document.createElement('div'); m.className='plb-meter';
+        m.innerHTML=`<div class="plb-meter-bar" title="Molette = gain"><div class="plb-meter-fill"></div><div class="plb-meter-peak"></div></div>
+          <span class="plb-meter-ch">${c+1}</span>
+          <div class="plb-meter-btns"><button data-k="m" title="Mute">M</button><button data-k="s" title="Solo">S</button></div>`;
+        const bar=m.querySelector('.plb-meter-bar');
+        bar.addEventListener('wheel', ev=>{ ev.preventDefault();
+          audio.gain[c]=Math.max(0,Math.min(4,(audio.gain[c]??1)+(ev.deltaY<0?0.1:-0.1)));
+          m.querySelector('.plb-meter-ch').textContent=Math.abs((audio.gain[c]||1)-1)<0.05?(c+1):((audio.gain[c]||1).toFixed(1)+'×');
+          pushAudio();
+        }, {passive:false});
+        m.querySelector('[data-k="m"]').onclick=()=>{ audio.mute[c]=!audio.mute[c]; pushAudio(); renderAudioBtns(); };
+        m.querySelector('[data-k="s"]').onclick=()=>{ audio.solo[c]=!audio.solo[c]; pushAudio(); renderAudioBtns(); };
+        host.appendChild(m);
+      }
+    }
+    let _audioT=null;
+    function pushAudio(){ clearTimeout(_audioT); _audioT=setTimeout(()=>api('/audio',audio),150); }
+    function renderAudioBtns(){
+      $$('.plb-meter').forEach((m,c)=>{
+        m.querySelector('[data-k="m"]').classList.toggle('on', !!audio.mute[c]);
+        m.querySelector('[data-k="s"]').classList.toggle('on', !!audio.solo[c]);
+      });
+    }
+    function renderLevels(levels){
+      $$('.plb-meter').forEach((m,c)=>{
+        const v=Math.min(1,(levels&&levels[c])||0);
+        const fill=m.querySelector('.plb-meter-fill'); fill.style.transform='scaleY('+v+')';
+        const peak=m.querySelector('.plb-meter-peak');
+        const prev=parseFloat(peak.dataset.p||'0'); const np=v>prev?v:prev*0.92;
+        peak.dataset.p=np; peak.style.bottom=(np*100)+'%';
+      });
+    }
+
+    // ── playlist (table à colonnes configurables) ───────────────────────
+    // Colonnes optionnelles (les colonnes #, Clip, Statut, action restent toujours visibles).
+    const PL_COLS = [
+      {key:'in',     label:'TC Début'},
+      {key:'out',    label:'TC Fin'},
+      {key:'dur',    label:'Durée'},
+      {key:'airin',  label:'Antenne Déb.'},
+      {key:'airout', label:'Antenne Fin'},
+      {key:'loop',   label:'Loop'},
+      {key:'pause',  label:'Pause fin'},
+    ];
+    const COLS_KEY='plb-pl-cols';
+    const COLS_DEF={in:true,out:true,dur:true,airin:false,airout:false,loop:true,pause:false};
+    function colsVis(){
+      let v={}; try{ v=JSON.parse(localStorage.getItem(COLS_KEY)||'{}'); }catch(_){}
+      return Object.assign({}, COLS_DEF, v);
+    }
+    function setCol(k,on){ const v=colsVis(); v[k]=on; localStorage.setItem(COLS_KEY,JSON.stringify(v)); renderPlaylist(); }
+    let plEditing=false;   // empêche le refresh de réécraser une cellule en cours d'édition
+
+    function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+    function baseName(p){ const s=String(p||''); const i=s.lastIndexOf('/'); return i>=0?s.slice(i+1):s; }
+    // TC <-> secondes (accepte SS, SS.s, MM:SS, HH:MM:SS, HH:MM:SS:FF)
+    function parseTc(str){
+      str=String(str||'').trim(); if(!str) return null;
+      const p=str.split(':').map(x=>x.trim());
+      let sec=null;
+      if(p.length===1) sec=parseFloat(p[0]);
+      else if(p.length===2) sec=(+p[0])*60+parseFloat(p[1]);
+      else if(p.length===3) sec=(+p[0])*3600+(+p[1])*60+parseFloat(p[2]);
+      else if(p.length===4) sec=(+p[0])*3600+(+p[1])*60+(+p[2])+(parseFloat(p[3])||0)/outFps;
+      return (sec==null||isNaN(sec))?null:Math.max(0,sec);
+    }
+    function effDur(it){
+      const d=it.duration||0;
+      const o=(it.out!=null)?it.out:d, i=it.in||0;
+      const e=o-i; return (e>0)?e:d;
+    }
+    // modèle "propre" envoyé au backend (sans la durée, recalculée côté script)
+    function plModel(){ return (S.playlist||[]).map(it=>({file:it.file,in:it.in,out:it.out,loop:!!it.loop,pause:!!it.pause})); }
+    async function savePlaylist(arr){ await api('/playlist',{files:arr}); setTimeout(refresh,200); }
+
+    function renderColsPop(){
+      const pop=$('.plb-cols-pop'); const v=colsVis();
+      pop.innerHTML=PL_COLS.map(c=>`<label><input type="checkbox" data-col="${c.key}" ${v[c.key]?'checked':''}> ${c.label}</label>`).join('');
+      pop.querySelectorAll('input').forEach(inp=> inp.onchange=()=>setCol(inp.dataset.col, inp.checked));
+    }
+
+    function renderPlaylist(){
+      if(plEditing) return;
+      const tbl=$('.plb-pl-table'), thead=tbl.querySelector('thead'), tbody=tbl.querySelector('tbody');
+      const pl=S.playlist||[]; const cur=S.pl_index; const v=colsVis();
+      $('.plb-pl-empty').hidden = !!pl.length; tbl.hidden = !pl.length;
+      // en-tête
+      let th='<tr><th>#</th><th>Clip</th>';
+      PL_COLS.forEach(c=>{ if(v[c.key]) th+=`<th>${c.label}</th>`; });
+      th+='<th>État</th><th></th></tr>';
+      thead.innerHTML=th;
+      // corps
+      let air=0; tbody.innerHTML='';
+      pl.forEach((it,i)=>{
+        const tr=document.createElement('tr');
+        if(i===cur) tr.classList.add('current'); if(i===plSel) tr.classList.add('sel');
+        const isNext = cur>=0 && pl.length>1 && i===((cur+1)%pl.length);
+        const e=effDur(it), airin=air, airout=air+e; air=airout;
+        let cells=`<td class="plb-col-idx">${i+1}</td>`+
+          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file)}">${esc(baseName(it.file))}</span></td>`;
+        PL_COLS.forEach(c=>{ if(!v[c.key]) return;
+          if(c.key==='in')   cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="in">${it.in!=null?tc(it.in).slice(0,8):'—'}</span></td>`;
+          else if(c.key==='out') cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="out">${it.out!=null?tc(it.out).slice(0,8):'—'}</span></td>`;
+          else if(c.key==='dur') cells+=`<td class="plb-col-tc ${it.duration?'':'muted'}">${it.duration?tc(e).slice(0,8):'…'}</td>`;
+          else if(c.key==='airin')  cells+=`<td class="plb-col-tc muted">${tc(airin).slice(0,8)}</td>`;
+          else if(c.key==='airout') cells+=`<td class="plb-col-tc muted">${tc(airout).slice(0,8)}</td>`;
+          else if(c.key==='loop')  cells+=`<td class="plb-col-loop"><input type="checkbox" ${it.loop?'checked':''}></td>`;
+          else if(c.key==='pause') cells+=`<td class="plb-col-pause"><input type="checkbox" title="Pause sur dernière image en fin de clip" ${it.pause?'checked':''}></td>`;
+        });
+        let tag=''; if(i===cur) tag='<span class="plb-pl-tag pgm">PGM</span>';
+        else if(isNext && S.pl_auto) tag='<span class="plb-pl-tag pvw">NEXT</span>';
+        cells+=`<td>${tag}</td><td><button class="plb-pl-del" title="Retirer">✕</button></td>`;
+        tr.innerHTML=cells;
+        tr.onclick=()=>{ plSel=i; tbody.querySelectorAll('tr').forEach(r=>r.classList.remove('sel')); tr.classList.add('sel'); };
+        tr.ondblclick=()=>loadClip(i,false);
+        // édition In/Out (TC)
+        tr.querySelectorAll('.plb-tc-cell').forEach(cell=>{
+          cell.onclick=(ev)=>{ ev.stopPropagation(); editTc(cell, i, cell.dataset.edit); };
+        });
+        const lp=tr.querySelector('.plb-col-loop input');
+        if(lp) lp.onchange=(ev)=>{ ev.stopPropagation(); const a=plModel(); a[i].loop=lp.checked; savePlaylist(a); };
+        const pa=tr.querySelector('.plb-col-pause input');
+        if(pa) pa.onchange=(ev)=>{ ev.stopPropagation(); const a=plModel(); a[i].pause=pa.checked; savePlaylist(a); };
+        const del=tr.querySelector('.plb-pl-del');
+        if(del) del.onclick=(ev)=>{ ev.stopPropagation(); const a=plModel(); a.splice(i,1); if(plSel>=a.length) plSel=-1; savePlaylist(a); };
+        tbody.appendChild(tr);
+      });
+    }
+    function editTc(cell, i, field){
+      plEditing=true;
+      const cur=S.playlist[i][field];
+      const inp=document.createElement('input'); inp.className='plb-tc-edit';
+      inp.value = cur!=null ? tc(cur).slice(0,8) : '';
+      inp.placeholder='HH:MM:SS';
+      cell.replaceWith(inp); inp.focus(); inp.select();
+      const commit=(save)=>{
+        plEditing=false;
+        if(save){ const a=plModel(); a[i][field]= inp.value.trim()? parseTc(inp.value) : null;
+          // cohérence : out > in
+          if(a[i].in!=null && a[i].out!=null && a[i].out<=a[i].in){ toast('TC Fin doit être > TC Début','warning'); }
+          else savePlaylist(a); return;
+        }
+        renderPlaylist();
+      };
+      inp.onkeydown=(e)=>{ if(e.key==='Enter') commit(true); else if(e.key==='Escape') commit(false); };
+      inp.onblur=()=>commit(true);
+    }
+    async function addToPlaylist(f){
+      if(!f){ toast('Indiquez un fichier','warning'); return; }
+      const a=plModel(); a.push({file:f,in:null,out:null,loop:false,pause:false});
+      await api('/playlist',{files:a}); toast('Ajouté : '+baseName(f),'info'); setTimeout(refresh,250);
+    }
+    // play=false => charge le clip calé sur sa 1re image, en pause (cue) ; double-clic.
+    // play=true  => mise à l'antenne (lecture) ; bouton TAKE.
+    async function loadClip(i, play){
+      if(i==null||i<0){ toast('Sélectionnez un clip','warning'); return; }
+      await api('/plgoto',{index:i, play:!!play}); setTimeout(refresh,400);
+    }
+
+    // ── actions ─────────────────────────────────────────────────────────
+    async function load(f){
+      if(!f){ toast('Indiquez un fichier','warning'); return; }
+      await api('/file',{file:f}); toast('Lecture : '+f,'info'); setTimeout(refresh,500);
+    }
+    $('.plb-load').onclick    = ()=> load($('.plb-file').value.trim());
+    $('.plb-add').onclick     = ()=> addToPlaylist($('.plb-file').value.trim() || $('.plb-files').value);
+    $('.plb-refresh').onclick = ()=> loadFiles();
+    $('.plb-files').onchange  = (e)=>{ const v=e.target.value; if(v) $('.plb-file').value=v; };
+
+    $('.plb-play').onclick  = async ()=>{ await api('/play',{});  refresh(); };
+    $('.plb-pause').onclick = async ()=>{ await api('/pause',{}); refresh(); };
+    $('.plb-cue').onclick   = async ()=>{ await api('/cue',{});   toast('Cue','info'); setTimeout(refresh,400); };
+    $('.plb-start').onclick = async ()=>{ await api('/seek',{seconds:0}); setTimeout(refresh,400); };
+    $('.plb-end').onclick   = async ()=>{ await api('/seek',{seconds:Math.max(0,(S.duration||0)-0.1)}); setTimeout(refresh,400); };
+    $('.plb-stepf').onclick = async ()=>{ await api('/step',{frames:1});  setTimeout(refresh,400); };
+    $('.plb-stepb').onclick = async ()=>{ await api('/step',{frames:-1}); setTimeout(refresh,400); };
+    $('.plb-loop').onchange = async (e)=>{ await api('/loop',{loop:e.target.checked}); };
+
+    $('.plb-in').onclick    = async ()=>{ await api('/in',{});  toast('Mark In','info'); setTimeout(refresh,300); };
+    $('.plb-out').onclick   = async ()=>{ await api('/out',{}); toast('Mark Out','info'); setTimeout(refresh,300); };
+    $('.plb-clear').onclick = async ()=>{ await api('/clearmarks',{}); setTimeout(refresh,300); };
+    $('.plb-rangeloop').onchange = async (e)=>{ await api('/rangeloop',{on:e.target.checked}); };
+
+    $$('.plb-sp').forEach(b=> b.onclick=async ()=>{ await api('/speed',{speed:parseFloat(b.dataset.sp)}); setTimeout(refresh,400); });
+    $('.plb-end-action').onchange = async (e)=>{ await api('/endaction',{mode:e.target.value}); };
+
+    $('.plb-prev').onclick = async ()=>{ await api('/plprev',{play:!!S.playing}); setTimeout(refresh,400); };
+    $('.plb-next').onclick = async ()=>{ await api('/plnext',{play:!!S.playing}); setTimeout(refresh,400); };
+    $('.plb-take').onclick = ()=> loadClip(plSel, true);   // TAKE : mise à l'antenne (lecture)
+    $('.plb-pl-auto').onchange = async (e)=>{ await api('/plopts',{auto:e.target.checked}); };
+    $('.plb-pl-loop').onchange = async (e)=>{ await api('/plopts',{loop:e.target.checked}); };
+
+    // sélecteur de colonnes
+    renderColsPop();
+    const colsBtn=$('.plb-cols-btn'), colsPop=$('.plb-cols-pop');
+    colsBtn.onclick=(e)=>{ e.stopPropagation(); colsPop.hidden=!colsPop.hidden; listsPop.hidden=true; };
+
+    // export / import de playlists (dossier MEDIA_ROOT/Playlist côté container)
+    const listsBtn=$('.plb-loadlist-btn'), listsPop=$('.plb-lists-pop');
+    $('.plb-savelist').onclick = async ()=>{
+      const name=(window.prompt('Nom de la playlist à enregistrer :','')||'').trim();
+      if(!name) return;
+      const r=await (await api('/savelist',{name})).json();
+      if(r&&r.ok) toast('Playlist enregistrée : '+r.name,'info');
+      else toast('Échec enregistrement : '+((r&&r.error)||'?'),'error');
+    };
+    async function openLists(){
+      listsPop.hidden=false; colsPop.hidden=true;
+      listsPop.innerHTML='<div class="plb-list-empty">Chargement…</div>';
+      let data; try{ data=await (await api('/lists')).json(); }catch(e){ data=null; }
+      const lists=(data&&data.lists)||[];
+      if(!lists.length){ listsPop.innerHTML='<div class="plb-list-empty">Aucune playlist enregistrée.</div>'; return; }
+      listsPop.innerHTML='';
+      lists.forEach(l=>{
+        const row=document.createElement('div'); row.className='plb-list-row';
+        row.innerHTML=`<span class="plb-list-name" title="${esc(l.name)}">${esc(l.name)}</span><span class="plb-list-n">${l.items} clip${l.items>1?'s':''}</span>`;
+        row.onclick=async ()=>{ listsPop.hidden=true;
+          const r=await (await api('/loadlist',{name:l.name})).json();
+          if(r&&r.ok){ plSel=-1; toast('Playlist chargée : '+l.name+' ('+r.count+' clips)','info'); setTimeout(refresh,300); }
+          else toast('Échec chargement : '+((r&&r.error)||'?'),'error');
+        };
+        listsPop.appendChild(row);
+      });
+    }
+    listsBtn.onclick=(e)=>{ e.stopPropagation(); if(listsPop.hidden) openLists(); else listsPop.hidden=true; };
+
+    this._onDocClick=(e)=>{
+      if(!colsPop.hidden && !colsPop.contains(e.target) && e.target!==colsBtn) colsPop.hidden=true;
+      if(!listsPop.hidden && !listsPop.contains(e.target) && e.target!==listsBtn) listsPop.hidden=true;
+    };
+    document.addEventListener('click', this._onDocClick);
+
+    // Aperçu : route le moniteur global WebRTC sur la sortie de ce player.
+    function monitorThis(){
+      const hn=inst.hostname||''; if(!hn){ toast('Hostname inconnu','warning'); return; }
+      if(window.MXLMonitor){ window.MXLMonitor.send(hn,hn,hn+'_audio'); }
+      else toast('Moniteur indisponible','warning');
+    }
+    $('.plb-monitor').onclick = ()=>{ monitorThis(); if(window.MXLMonitor&&window.MXLMonitor.toggle) window.MXLMonitor.toggle(); };
+
+    // ── Monitor dédié — s'affiche dans la zone aperçu existante ─
+    const previewPh = $('.plb-preview-ph');
+    const dedPanel  = $('.plb-ded-panel');
+    const dedLog    = $('.plb-ded-log');
+    const dedIframe = $('.plb-ded-iframe');
+    const dedCrWrap = $('.plb-ded-create-wrap');
+
+    function dedOpen()  { previewPh.style.display='none'; dedPanel.style.display=''; }
+    function dedClose() {
+      dedPanel.style.display='none'; dedIframe.src='';
+      previewPh.style.display='';
+      $('.plb-ded-btn').textContent='Monitor dédié';
+    }
+
+    function dedShowStream(embedUrl){
+      dedCrWrap.style.display = 'none';
+      dedLog.style.display    = 'none';
+      dedIframe.src           = embedUrl;
+      dedIframe.style.display = '';
+      $('.plb-ded-btn').textContent = 'Monitor dédié ✓';
+    }
+    function dedShowCreate(){
+      dedCrWrap.style.display = '';
+      dedLog.style.display    = 'none';
+      dedIframe.style.display = 'none';
+    }
+
+    async function openDedicated(){
+      if(dedPanel.style.display !== 'none'){ dedClose(); return; }
+      dedOpen(); dedShowCreate();
+      try {
+        const d = await fetch(`/api/player/${vmid}/dedicated_monitor`).then(r=>r.json());
+        if(d.exists && d.embed_url) dedShowStream(d.embed_url);
+      } catch {}
+    }
+
+    async function createDedicated(){
+      const createBtn = $('.plb-ded-create');
+      createBtn.disabled = true;
+      dedLog.textContent = ''; dedLog.style.display = '';
+      dedCrWrap.querySelector('p').style.display = 'none';
+      try {
+        const resp = await fetch(`/api/player/${vmid}/dedicated_monitor`, {method:'POST'});
+        const reader = resp.body.getReader(); const dec = new TextDecoder();
+        let embedUrl = null;
+        while(true){
+          const {done, value} = await reader.read(); if(done) break;
+          const chunk = dec.decode(value);
+          dedLog.textContent += chunk; dedLog.scrollTop = dedLog.scrollHeight;
+        }
+        const s = await fetch(`/api/player/${vmid}/dedicated_monitor`).then(r=>r.json());
+        if(s.embed_url) setTimeout(()=>{ dedShowStream(s.embed_url); }, 600);
+        else { createBtn.disabled=false; dedCrWrap.querySelector('p').style.display=''; }
+      } catch(e){
+        dedLog.textContent += `\n❌ Erreur : ${e.message}`; createBtn.disabled=false;
+      }
+    }
+
+    $('.plb-ded-btn').onclick    = openDedicated;
+    $('.plb-ded-create').onclick = createDedicated;
+
+    // ── raccourcis clavier (quand le panneau a le focus) ────────────────
+    function onKey(e){
+      if(!el.contains(document.activeElement) && document.activeElement!==document.body) {}
+      if(['INPUT','SELECT','TEXTAREA'].includes((e.target.tagName||''))) return;
+      const k=e.key;
+      if(k===' '){ e.preventDefault(); (S.playing?api('/pause',{}):api('/play',{})).then(refresh); }
+      else if(k==='ArrowRight'){ e.preventDefault(); api('/step',{frames:1}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='ArrowLeft'){ e.preventDefault(); api('/step',{frames:-1}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='j'||k==='J'){ api('/speed',{speed:0.5}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='k'||k==='K'){ api('/pause',{}).then(refresh); }
+      else if(k==='l'||k==='L'){ api('/speed',{speed:2}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='i'||k==='I'){ api('/in',{}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='o'||k==='O'){ api('/out',{}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='Home'){ api('/seek',{seconds:0}).then(()=>setTimeout(refresh,300)); }
+      else if(k==='End'){ api('/seek',{seconds:Math.max(0,(S.duration||0)-0.1)}).then(()=>setTimeout(refresh,300)); }
+    }
+    this._onKey = onKey;
+    el.addEventListener('keydown', onKey);
+
+    // ── refresh /state → UI ─────────────────────────────────────────────
+    async function refresh(){
+      let s; try{ s = await (await api('/state')).json(); }
+      catch(e){ status.textContent='état indisponible'; return; }
+      S = s; outFps = (s.output&&s.output.fps)||25;
+      const dur=s.duration||0, pos=s.position||0;
+
+      // état / clip (badge + couleur du TC via data-st sur l'écran)
+      const st=$('.plb-state'); let stk='stop', stl='arrêt';
+      if(s.eof){ stk='eof'; stl='fin'; }
+      else if(s.playing){ stk='play'; stl='lecture'; }
+      else if(s.paused){ stk='pause'; stl='pause'; }
+      st.dataset.st=stk; st.textContent=stl;
+      $('.plb-screen').dataset.st=stk;
+      $('.plb-clip').textContent = s.file || '—';
+      $('.plb-clip').title = s.file || '';
+
+      // timecode — mis à jour en interpolation rAF entre les polls
+      _tcBase = pos; _tcBaseTime = performance.now(); _tcDur = dur; _tcPlaying = !!s.playing; _tcSpeed = s.speed||1;
+      if(!_tcRaf) _tcRaf = requestAnimationFrame(_tcTick);
+      const rem = dur>0 ? Math.max(0,dur-pos) : 0;
+      const remEl=$('.plb-tc-rem'); remEl.textContent = dur>0 ? tc(rem) : '--:--:--:--';
+      remEl.classList.toggle('tail-amber', dur>0 && rem<=10 && rem>3 && s.playing);
+      remEl.classList.toggle('tail-red',   dur>0 && rem<=3 && s.playing);
+
+      // badges
+      $('.plb-b-fps').textContent = (s.fps||0)+' fps';
+      $('.plb-b-src').textContent = s.source&&s.source.width ? `${s.source.width}×${s.source.height}` : 'src ?';
+      $('.plb-b-speed').textContent = (s.speed||1)+'×';
+      const gapEl=$('.plb-b-gap');
+      if(s.video_max_gap_ms){ gapEl.hidden=false; gapEl.textContent='gap '+s.video_max_gap_ms+'ms'; } else gapEl.hidden=true;
+      const warnEl=$('.plb-warn');
+      if(s.format_warning){ warnEl.textContent='⚠ '+s.format_warning; warnEl.hidden=false; } else { warnEl.hidden=true; }
+
+      // timeline — progress/playhead interpolés par rAF ; marqueurs mis à jour au poll
+      if(!dragging){
+        if(!_tcPlaying){ // en pause/arrêt le rAF ne tourne pas, on met à jour directement
+          const r = dur>0 ? Math.min(100,pos/dur*100) : 0;
+          $('.plb-progress').style.width=r+'%'; $('.plb-playhead').style.left=r+'%';
+        }
+        const inM=$('.plb-mark-in'), outM=$('.plb-mark-out'), rng=$('.plb-range');
+        if(dur>0 && s.in_point!=null){ inM.hidden=false; inM.dataset.l='IN'; inM.style.left=(s.in_point/dur*100)+'%'; } else inM.hidden=true;
+        if(dur>0 && s.out_point!=null){ outM.hidden=false; outM.dataset.l='OUT'; outM.style.left=(s.out_point/dur*100)+'%'; } else outM.hidden=true;
+        if(dur>0 && s.in_point!=null && s.out_point!=null){
+          rng.style.display='block'; rng.style.left=(s.in_point/dur*100)+'%'; rng.style.width=((s.out_point-s.in_point)/dur*100)+'%';
+        } else rng.style.display='none';
+      }
+      const mi = s.in_point!=null?tc(s.in_point).slice(0,8):'—', mo=s.out_point!=null?tc(s.out_point).slice(0,8):'—';
+      $('.plb-marks-info').textContent = `In ${mi} · Out ${mo}`;
+      $('.plb-rangeloop').checked = !!s.range_loop;
+
+      // transport / vitesse / loop
+      $('.plb-play').classList.toggle('on', !!s.playing);
+      $('.plb-pause').classList.toggle('on', !!s.paused && !s.playing);
+      $('.plb-loop').checked = !!s.loop;
+      $$('.plb-sp').forEach(b=> b.classList.toggle('on', Math.abs(parseFloat(b.dataset.sp)-(s.speed||1))<1e-3));
+      $('.plb-end-action').value = s.end_action||'freeze';
+
+      // playlist
+      $('.plb-pl-auto').checked=!!s.pl_auto; $('.plb-pl-loop').checked=!!s.pl_loop;
+      if(plSel<0 && s.pl_index>=0) plSel=s.pl_index;
+      renderPlaylist();
+
+      // audio
+      if(s.audio){ audio={ mute:(s.audio.mute||[]).slice(), solo:(s.audio.solo||[]).slice(), gain:(s.audio.gain||[]).slice() };
+        renderAudioBtns(); }
+      renderLevels(s.levels);
+
+      status.textContent = `${s.playing?'lecture':(s.paused?'pause':'arrêt')} · ${s.fps||0} fps · sortie ${s.output?`${s.output.width}×${s.output.height}@${s.output.fps}`:'?'} · racine ${s.media_root} · v${s.plugin_version}`;
+
+      // cadence adaptative : rapide en lecture, lent au repos
+      schedule(s.playing ? 100 : 1200);
+    }
+
+    let _timer=null;
+    function schedule(ms){ clearTimeout(_timer); _timer=setTimeout(()=>refresh(), ms); }
+    // boucle VU plus fluide que le /state (interpole l'affichage des niveaux)
+    let _vu=setInterval(()=>{ if(S.levels) renderLevels(S.levels); }, 120);
+    this._vu=_vu;
+
+    buildMeters();
+    loadFiles();
+    refresh();
+    this._cleanup = ()=>{ clearTimeout(_timer); clearInterval(_vu);
+      if(_tcRaf){ cancelAnimationFrame(_tcRaf); _tcRaf=null; }
+      el.removeEventListener('keydown', onKey);
+      if(this._onDocClick) document.removeEventListener('click', this._onDocClick); };
+  },
+  unmount(){
+    try{ this._cleanup && this._cleanup(); }catch(_){}
+  }
+};

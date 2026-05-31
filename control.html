@@ -1,0 +1,167 @@
+<div class="plb">
+
+  <!-- ── Projet ─────────────────────────────────────────────────────────── -->
+  <div class="plb-project-banner" style="display:none;padding:4px 10px;font-size:0.82em;background:var(--bg-elev);border-bottom:1px solid var(--border);color:var(--text-muted)">
+    Stockage : <strong class="plb-project-name"></strong>
+  </div>
+  <div class="plb-noproject-banner" style="display:none;padding:4px 10px;font-size:0.82em;background:var(--bg-elev);border-bottom:1px solid var(--border);color:var(--text-muted)">
+    Stockage : tous les projets (aucun projet assigné)
+  </div>
+
+  <!-- ── Source ─────────────────────────────────────────────────────────── -->
+  <div class="plb-source">
+    <select class="plb-files"><option value="">— fichiers disponibles —</option></select>
+    <button class="plb-refresh btn" title="Rafraîchir la liste">↻</button>
+    <input class="plb-file" placeholder="clip.mp4 · sous-dossier/clip.mp4 · http(s)://…">
+    <button class="plb-load btn">Charger</button>
+    <button class="plb-add btn" title="Ajouter à la playlist">+ Playlist</button>
+  </div>
+
+  <div class="plb-grid">
+
+    <!-- ── Colonne principale : écran + timeline + transport ────────────── -->
+    <div class="plb-main">
+
+      <!-- Écran timecode -->
+      <div class="plb-screen">
+        <div class="plb-screen-top">
+          <span class="plb-state" data-st="stop">ARRÊT</span>
+          <span class="plb-clip" title="média courant">—</span>
+        </div>
+        <div class="plb-tc-row">
+          <div class="plb-tc"><span class="plb-tc-pos">00:00:00:00</span></div>
+          <div class="plb-tc-right">
+            <div class="plb-tc-sub">DURÉE <b class="plb-tc-dur">00:00:00:00</b></div>
+            <div class="plb-tc-sub">RESTE <b class="plb-tc-rem">00:00:00:00</b></div>
+          </div>
+        </div>
+        <div class="plb-badges">
+          <span class="plb-badge plb-b-fps">— fps</span>
+          <span class="plb-badge plb-b-src">—</span>
+          <span class="plb-badge plb-b-speed">1×</span>
+          <span class="plb-badge plb-b-gap" hidden></span>
+        </div>
+        <div class="plb-warn alert alert-warning" hidden></div>
+      </div>
+
+      <!-- Timeline -->
+      <div class="plb-timeline-wrap">
+        <div class="plb-timeline" tabindex="0">
+          <div class="plb-tl-tc" hidden></div>
+          <div class="plb-range"></div>
+          <div class="plb-mark plb-mark-in"  hidden></div>
+          <div class="plb-mark plb-mark-out" hidden></div>
+          <div class="plb-progress"></div>
+          <div class="plb-playhead"></div>
+        </div>
+        <div class="plb-marks-row">
+          <button class="plb-in btn">⟦ Mark In</button>
+          <button class="plb-out btn">Mark Out ⟧</button>
+          <button class="plb-clear btn">Clear</button>
+          <label class="switch plb-rangeloop-wrap" title="Boucler la plage In→Out">
+            <input type="checkbox" class="plb-rangeloop"><span class="slider"></span></label>
+          <span class="plb-marks-info"></span>
+        </div>
+      </div>
+
+      <!-- Transport -->
+      <div class="plb-transport">
+        <button class="plb-start tr"  title="Début (Home)">⏮</button>
+        <button class="plb-stepb tr"  title="Image précédente (←)">◀ǁ</button>
+        <button class="plb-cue tr tr-wide" title="Cue : 1re image">CUE</button>
+        <button class="plb-play tr tr-play"  title="Lecture (Espace)">▶</button>
+        <button class="plb-pause tr tr-pause" title="Pause (Espace)">⏸</button>
+        <button class="plb-stepf tr"  title="Image suivante (→)">ǁ▶</button>
+        <button class="plb-end tr"    title="Fin (End)">⏭</button>
+        <label class="switch plb-loop-wrap" title="Boucle du clip">
+          <input type="checkbox" class="plb-loop"><span class="slider"></span></label>
+        <span class="plb-loop-lbl">Loop</span>
+
+        <span class="plb-spacer"></span>
+
+        <span class="plb-speed-grp" title="Vitesse de lecture">
+          <button class="plb-sp btn" data-sp="0.25">0.25×</button>
+          <button class="plb-sp btn" data-sp="0.5">0.5×</button>
+          <button class="plb-sp btn" data-sp="1">1×</button>
+          <button class="plb-sp btn" data-sp="2">2×</button>
+          <button class="plb-sp btn" data-sp="4">4×</button>
+        </span>
+        <select class="plb-end-action" title="Action en fin de média">
+          <option value="freeze">Fin : Freeze</option>
+          <option value="black">Fin : Noir</option>
+          <option value="loop">Fin : Boucle</option>
+          <option value="next">Fin : Suivant</option>
+        </select>
+      </div>
+
+      <!-- Playlist / Rundown (colonne principale : a besoin de place) -->
+      <div class="plb-panel plb-playlist-panel">
+        <div class="plb-panel-head">
+          <span>Playlist / Rundown</span>
+          <span class="plb-pl-opts">
+            <label class="switch" title="Auto-enchaînement">
+              <input type="checkbox" class="plb-pl-auto"><span class="slider"></span></label>
+            <span>Auto</span>
+            <label class="switch" title="Boucler la playlist">
+              <input type="checkbox" class="plb-pl-loop"><span class="slider"></span></label>
+            <span>Loop</span>
+          </span>
+          <button class="plb-savelist btn" title="Enregistrer la playlist dans le stockage">Enregistrer</button>
+          <span class="plb-lists-wrap">
+            <button class="plb-loadlist-btn btn" title="Charger une playlist du stockage">Charger ▾</button>
+            <div class="plb-lists-pop" hidden></div>
+          </span>
+          <span class="plb-cols-wrap">
+            <button class="plb-cols-btn btn" title="Choisir les colonnes affichées">Colonnes ▾</button>
+            <div class="plb-cols-pop" hidden></div>
+          </span>
+        </div>
+        <div class="plb-pl-scroll">
+          <table class="plb-pl-table"><thead></thead><tbody></tbody></table>
+          <div class="plb-pl-empty" hidden>Playlist vide — « + Playlist » pour ajouter des clips.</div>
+        </div>
+        <div class="plb-pl-foot">
+          <button class="plb-prev btn">◀ Prev</button>
+          <button class="plb-next btn">Next ▶</button>
+          <button class="plb-take btn btn-green" title="Envoyer le clip sélectionné à l'antenne (lecture)">TAKE</button>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ── Colonne latérale : aperçu + audio ────────────────────────────── -->
+    <div class="plb-side">
+
+      <div class="plb-preview">
+        <div class="plb-preview-head">
+          <span>Aperçu</span>
+          <button class="plb-monitor btn" title="Envoyer au moniteur global">Monitoring</button>
+          <button class="plb-ded-btn btn" title="Monitor WebRTC dédié à ce player">Monitor dédié</button>
+        </div>
+        <div class="plb-preview-body">
+          <div class="plb-preview-ph">Aperçu désactivé</div>
+          <!-- Monitor dédié — s'affiche dans la même zone aperçu -->
+          <div class="plb-ded-panel" style="display:none">
+            <div class="plb-ded-create-wrap">
+              <p style="font-size:0.85em;color:var(--text-muted);margin:0 0 10px">
+                Encode en permanence la sortie de ce player en WebRTC.<br>
+                Le container reste actif même quand personne ne regarde.
+              </p>
+              <button class="plb-ded-create btn btn-blue">Créer le monitor dédié</button>
+            </div>
+            <pre class="plb-ded-log" style="display:none;max-height:160px;overflow:auto;font-size:0.8em;background:var(--bg-input);border:1px solid var(--border-soft);border-radius:4px;padding:8px;white-space:pre-wrap"></pre>
+            <iframe class="plb-ded-iframe" allow="autoplay" frameborder="0" style="display:none;width:100%;aspect-ratio:16/9;border-radius:4px;border:1px solid var(--border-soft)"></iframe>
+          </div>
+        </div>
+      </div>
+
+      <div class="plb-panel plb-audio-panel">
+        <div class="plb-panel-head"><span>Audio · 8 canaux</span></div>
+        <div class="plb-meters"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="plb-status">…</div>
+</div>

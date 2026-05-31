@@ -1,0 +1,26 @@
+{
+  "published_at": "2026-05-30",
+  "changes": [
+    "Refonte broadcast de l'interface : écran timecode HH:MM:SS:FF, timeline scrubbable et transport façon pupitre de régie.",
+    "Position et durée de lecture en direct (ffprobe + comptage de frames) → timeline et temps restant.",
+    "Vitesse de lecture variable 0.25×–4× (setpts vidéo + chaîne atempo audio).",
+    "Step image par image, avant et arrière.",
+    "Marques In/Out, lecture en sous-clip et bouclage de plage (range loop).",
+    "Playlist / rundown : auto-enchaînement à l'EOF, NEXT/PREV, TAKE, boucle de playlist.",
+    "VU-mètres 8 canaux + mute / solo / gain par canal, appliqués à chaud (numpy).",
+    "Actions de fin de média configurables : freeze / black / loop / next.",
+    "Vignettes de scrub au survol de la timeline (endpoint GET :8082/thumb, JPEG via le proxy).",
+    "Aperçu WHEP embarqué dans le panneau (réutilise le moniteur WebRTC)."
+  ],
+  "fixes": [
+    "Charger un fichier réinitialise désormais les marques In/Out et sort du mode playlist (état cohérent).",
+    "Le seek borne correctement la fin via -t lorsqu'un point Out est posé."
+  ],
+  "known_bugs": [
+    "Lecture en marche arrière (reverse) non supportée — limite du streaming ffmpeg ; seul le step image arrière est possible.",
+    "Un changement de vitesse ou un seek provoque un re-spawn ffmpeg → bref hoquet d'image.",
+    "Position estimée par comptage de frames (pas de timecode source réel) → dérive possible sur très longue durée ou source VFR.",
+    "gain / mute / solo audio nécessitent numpy dans le LXC ; sans numpy ils sont ignorés (VU à 0).",
+    "Lip-sync : décalage A/V connu introduit en aval du streamer (cf. mire avsync) — non corrigé par ce plugin."
+  ]
+}
