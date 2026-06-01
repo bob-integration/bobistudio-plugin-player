@@ -62,6 +62,14 @@ def _norm_speed(v):
     if v > 4.0:  v = 4.0
     return round(v, 3)
 
+def _as_bool(v, default=False):
+    # bool("False") == True : parse explicite des chaînes venues de CONFIG.
+    if v is None:
+        return default
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return bool(v)
+
 def _pl_item(x):
     """Normalise une entrée de playlist en objet enrichi. Accepte un chemin (str, rétrocompat)
     ou un dict {{file, in, out, loop, pause}}."""
@@ -72,8 +80,8 @@ def _pl_item(x):
     if isinstance(x, dict):
         return {{"file": str(x.get("file") or "").strip(),
                  "in": _num(x.get("in")), "out": _num(x.get("out")),
-                 "loop": bool(x.get("loop", False)),
-                 "pause": bool(x.get("pause", False))}}
+                 "loop": _as_bool(x.get("loop")),
+                 "pause": _as_bool(x.get("pause"))}}
     return {{"file": str(x or "").strip(), "in": None, "out": None,
              "loop": False, "pause": False}}
 
@@ -81,7 +89,7 @@ def _pl_item(x):
 state_lock = threading.Lock()
 state = {{
     "file":       CONFIG.get("file") or "",
-    "loop":       bool(CONFIG.get("loop", True)),    # clip loop (seamless)
+    "loop":       _as_bool(CONFIG.get("loop"), default=True),    # clip loop (seamless)
     "paused":     False,
     "seek":       0.0,        # start offset (seconds) for the next (re)spawn
     "gen":        0,          # bumped on every (re)spawn -> feeders resync
@@ -92,8 +100,8 @@ state = {{
     "range_loop": False,      # loop within [in,out]
     "playlist":   [_pl_item(x) for x in (CONFIG.get("playlist") or [])],
     "pl_index":   -1,         # current playlist index, -1 = manual (no playlist)
-    "pl_auto":    bool(CONFIG.get("pl_auto", True)),  # auto-advance on EOF
-    "pl_loop":    bool(CONFIG.get("pl_loop", False)), # loop the whole playlist
+    "pl_auto":    _as_bool(CONFIG.get("pl_auto"), default=True),  # auto-advance on EOF
+    "pl_loop":    _as_bool(CONFIG.get("pl_loop"), default=False), # loop the whole playlist
     "end_action": str(CONFIG.get("end_action") or "freeze"),  # freeze|black|loop|next
     "audio":      {{"mute": [False]*A_CHANNELS,
                     "solo": [False]*A_CHANNELS,
