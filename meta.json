@@ -1,19 +1,11 @@
 {
-  "published_at": "2026-05-30",
-  "changes": [
-    "Passe de polish : alignement de l'UI broadcast sur le design system (PRODUCT.md / DESIGN.md).",
-    "Écran timecode dé-néonisé : suppression du vert fluo et du glow (anti-référence « neon/hacker movie »), TC en tokens, chiffres tabulaires (plus de saut), couleur couplée au statut (lecture/fin).",
-    "Couleurs en dur remplacées par des tokens (écran, playhead, progression, vignette, VU-mètres, bouton TAKE) → fonctionne dans les trois thèmes default / light / studio.",
-    "Boutons de transport en Inter (la monospace reste confinée aux valeurs) ; bouton TAKE bascule sur le composant système (.btn-green) au lieu d'un bouton one-off.",
-    "États d'interaction complétés : focus-visible sur transport, vitesse, selects, boutons M/S et suppression.",
-    "Motion assagie : suppression du clignotement du tail-countdown, VU-mètres animés via transform (plus d'animation de propriété de layout), respect de prefers-reduced-motion."
-  ],
-  "fixes": [
-    "Badge d'état aligné sur le style des status badges maison (monospace, bas-de-casse, couples de tokens de statut).",
-    "Boutons secondaires illisibles (fond bouton gris du navigateur sous texte clair sur surface sombre) : corrigé au niveau système (base.css .btn devient un vrai bouton secondaire transparent + texte theme-aware) ; le player en hérite, l'override local a été retiré."
-  ],
-  "known_bugs": [
-    "Les lignes de playlist sont pilotées à la souris (sélection/double-clic) ; navigation clavier de la table non implémentée (les actions Prev/Next/TAKE et les raccourcis globaux restent au clavier).",
-    "Voir aussi les bugs connus des versions 0.5.2 / 0.5.1 / 0.5.0."
-  ]
+  "version": "0.5.4",
+  "date": "2026-05-31",
+  "changes": {
+    "Nouveautés": [
+      "Ring buffer vidéo/audio configurable depuis Réglages → MXL (shm_video_ring / shm_audio_ring)."
+    ],
+    "Corrections": [],
+    "Bugs connus": []
+  }
 }

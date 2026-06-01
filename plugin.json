@@ -1,30 +1,80 @@
 {
   "type": "player",
   "label": "Player",
-  "badge": { "label": "Player", "class": "mode-media" },
-  "version": "0.5.3",
+  "badge": {
+    "label": "Player",
+    "class": "mode-media"
+  },
+  "version": "0.5.4",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8ch). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
-  "nav": { "section": "medias", "label": "Medias", "route": "/medias", "order": 10 },
+  "nav": {
+    "section": "medias",
+    "label": "Medias",
+    "route": "/medias",
+    "order": 10
+  },
   "script_template": "script.py",
-  "ui": { "control_html": "control.html", "control_js": "control.js", "control_css": "control.css" },
+  "ui": {
+    "control_html": "control.html",
+    "control_js": "control.js",
+    "control_css": "control.css"
+  },
   "deploy_defaults": {
-    "file": "", "loop": true, "width": 1280, "height": 720, "fps": 25,
-    "media_root": "/mnt/media", "speed": 1.0, "end_action": "freeze",
-    "playlist": [], "pl_auto": true, "pl_loop": false
+    "file": "",
+    "loop": true,
+    "width": 1280,
+    "height": 720,
+    "fps": 25,
+    "media_root": "/mnt/media",
+    "speed": 1.0,
+    "end_action": "freeze",
+    "playlist": [],
+    "pl_auto": true,
+    "pl_loop": false
   },
   "media_volume": true,
   "wiring": {
     "produces": [
-      { "essence": "video", "shm": "{hostname}" },
-      { "essence": "audio", "shm": "{hostname}_audio" }
+      {
+        "essence": "video",
+        "shm": "{hostname}"
+      },
+      {
+        "essence": "audio",
+        "shm": "{hostname}_audio"
+      }
     ],
     "consumes": [],
     "mode": "redeploy"
   },
-  "control": { "endpoints": [
-    "/play", "/pause", "/cue", "/seek", "/loop", "/file", "/state", "/files",
-    "/speed", "/step", "/in", "/out", "/clearmarks", "/rangeloop",
-    "/playlist", "/pl_add", "/plnext", "/plprev", "/plgoto", "/plopts", "/endaction",
-    "/audio", "/thumb", "/lists", "/savelist", "/loadlist"
-  ] }
+  "control": {
+    "endpoints": [
+      "/play",
+      "/pause",
+      "/cue",
+      "/seek",
+      "/loop",
+      "/file",
+      "/state",
+      "/files",
+      "/speed",
+      "/step",
+      "/in",
+      "/out",
+      "/clearmarks",
+      "/rangeloop",
+      "/playlist",
+      "/pl_add",
+      "/plnext",
+      "/plprev",
+      "/plgoto",
+      "/plopts",
+      "/endaction",
+      "/audio",
+      "/thumb",
+      "/lists",
+      "/savelist",
+      "/loadlist"
+    ]
+  }
 }
