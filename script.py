@@ -359,9 +359,10 @@ def _update_source_format(f):
         metrics["duration"] = dur
 
 
-# ─── audio helpers (numpy) : decode s24le 8ch, gain/mute/solo, VU levels ──────
-def _decode_s24le(buf):
-    """bytes s24le interleaved 8ch -> numpy int32 array shape (n, 8). None si numpy absent."""
+# ─── audio helpers (numpy) : decode s24be 8ch, gain/mute/solo, VU levels ──────
+# Pipeline MXL audio = BIG-ENDIAN wire-native (s24be) : le shm porte les octets du fil 2110-30.
+def _decode_s24be(buf):
+    """bytes s24be interleaved 8ch -> numpy int32 array shape (n, 8). None si numpy absent."""
     if _np is None or not buf:
         return None
     raw = _np.frombuffer(buf, dtype=_np.uint8)
@@ -369,19 +370,19 @@ def _decode_s24le(buf):
     if n3 == 0:
         return None
     raw = raw[:n3].reshape(-1, 3)
-    # 24-bit LE signed -> int32 : place les 3 octets en poids fort, puis >>8 (sign-extend)
+    # 24-bit BE signed -> int32 : octets [hi,mid,lo] dans un mot big-endian, puis >>8 (sign-extend)
     out = _np.zeros((raw.shape[0], 4), dtype=_np.uint8)
-    out[:, 1:] = raw
-    vals = out.view("<i4").reshape(-1) >> 8
+    out[:, :3] = raw
+    vals = out.view(">i4").reshape(-1) >> 8
     ch = vals.size // A_CHANNELS
     if ch == 0:
         return None
     return vals[:ch * A_CHANNELS].reshape(ch, A_CHANNELS)
 
-def _encode_s24le(arr):
-    """numpy int32 (n,8) -> bytes s24le interleaved."""
-    a = _np.clip(arr, -(2**23), 2**23 - 1).astype("<i4")
-    b = a.view("uint8").reshape(-1, 4)[:, :3]
+def _encode_s24be(arr):
+    """numpy int32 (n,8) -> bytes s24be interleaved."""
+    a = _np.clip(arr, -(2**23), 2**23 - 1).astype(">i4")
+    b = a.view("uint8").reshape(-1, 4)[:, 1:]   # octets [hi,mid,lo] = les 3 de poids fort du mot BE
     return b.tobytes()
 
 def _audio_factors():
@@ -443,7 +444,7 @@ def _spawn(kind, f, loop, seek, speed):
         af = []
         if abs(spd - 1.0) > 1e-3:
             af = ["-af", _atempo_chain(spd)]
-        cmd = pre + ["-vn"] + af + ["-f", "s24le", "-ar", str(A_SAMPLE_RATE),
+        cmd = pre + ["-vn"] + af + ["-f", "s24be", "-ar", str(A_SAMPLE_RATE),
                      "-ac", str(A_CHANNELS), "pipe:1"]
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -638,12 +639,12 @@ def audio_feeder():
         if not paused and p is not None and p.stdout is not None:
             buf = p.stdout.read(A_CHUNK_SIZE)
             if buf and len(buf) == A_CHUNK_SIZE:
-                arr = _decode_s24le(buf)
+                arr = _decode_s24be(buf)
                 if arr is not None:
                     factors = _audio_factors()
                     if any(abs(g - 1.0) > 1e-3 for g in factors):
                         arr = (arr.astype("float64") * _np.array(factors)).astype("int64")
-                        buf = _encode_s24le(arr)
+                        buf = _encode_s24be(arr)
                     # VU : peak abs par canal
                     mx = _np.abs(arr).max(axis=0) if arr.shape[0] else _np.zeros(A_CHANNELS)
                     for c in range(min(A_CHANNELS, mx.shape[0])):
