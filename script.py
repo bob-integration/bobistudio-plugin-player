@@ -4,26 +4,31 @@
 # Distribué sous licence GNU GPL v3 (ou ultérieure) ; voir le fichier LICENSE.
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Player plugin (broadcast) — reads a media file/URL/playlist with ffmpeg and
-# PRODUCES a video shm (YUV) + audio shm (s24le 8ch) in the exact MXL ring format
-# consumed by streamer / mixer / color_corrector.
+# Player plugin (broadcast) — lit un fichier/URL/playlist avec GStreamer et PRODUIT
+# un shm vidéo (YUV) + un shm audio (s24be 8ch) au format ring MXL exact consommé par
+# streamer / mixer / color_corrector.
 #
-# v0.5.0 : transport broadcast — live position/duration, variable speed, In/Out
-#   sub-clip + range loop, playlist/rundown with auto-advance, 8ch VU meters +
-#   per-channel mute/solo/gain (hot), end actions (freeze/black/loop/next),
-#   scrub thumbnails (:8082/thumb). v0.4.0 was a plain file player.
+# v0.6.0 : MOTEUR GStreamer (remplace ffmpeg). Décodage via uridecodebin → deux appsink
+#   (vidéo + audio) SYNCHRONISÉS sur l'horloge du pipeline (sync=true) → calage A/V
+#   DÉTERMINISTE (l'horloge GStreamer cadence les deux essences, plus de -re/-itsoffset).
+#   Transport/playlist/rundown/VU/marques inchangés. ffmpeg reste utilisé pour ffprobe
+#   (durées) et les vignettes de scrub uniquement.
 #
-# This whole file is a str.format() TEMPLATE: the ONLY placeholders are config,
-# hostname, plugin_version (in single braces). EVERY other literal brace MUST be
-# doubled, or str.format will try to interpret it as a field.
+# Tout ce fichier est un TEMPLATE str.format() : les SEULS placeholders sont config,
+# hostname, plugin_version (accolades simples). TOUTE autre accolade littérale DOIT être
+# doublée, sinon str.format l'interprète comme un champ.
 # ─────────────────────────────────────────────────────────────────────────────
 import os, mmap, struct, time, json, signal, threading, subprocess
-from http.server import HTTPServer, BaseHTTPRequestHandler
 
 try:
     import numpy as _np
 except Exception:
     _np = None
+
+import gi
+gi.require_version("Gst", "1.0")
+from gi.repository import Gst, GLib
+Gst.init(None)
 
 CONFIG         = {config}            # dict injected at deploy
 HOSTNAME       = "{hostname}"
@@ -45,8 +50,13 @@ _BLACK_B = (16 << (BIT_DEPTH - 8)).to_bytes(_BPS, "little")    # Y noir (16 / 64
 _NEUT_B  = (1 << (BIT_DEPTH - 1)).to_bytes(_BPS, "little")     # U/V neutre (128 / 512 / 2048) LE
 _CW = {{"420": 2, "422": 2, "444": 1}}.get(CHROMA, 2)   # diviseur largeur chroma
 _CH = {{"420": 2, "422": 1, "444": 1}}.get(CHROMA, 1)   # diviseur hauteur chroma
-PIX_FMT = ({{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(CHROMA, "yuv422p")
-           + (("12le" if BIT_DEPTH >= 12 else "10le") if _DEEP else ""))
+# Format vidéo GStreamer correspondant au plan shm (planar YUV, LE pour 10/12 bits).
+_GST_VFMT = {{
+    ("420", 1): "I420", ("422", 1): "Y42B", ("444", 1): "Y444",
+    ("420", 2): "I420_12LE" if BIT_DEPTH >= 12 else "I420_10LE",
+    ("422", 2): "I422_12LE" if BIT_DEPTH >= 12 else "I422_10LE",
+    ("444", 2): "Y444_12LE" if BIT_DEPTH >= 12 else "Y444_10LE",
+}}.get((CHROMA, _BPS), "Y42B")
 UV_W = WIDTH // _CW
 UV_H = HEIGHT // _CH
 V_HEADER_SIZE = 64
@@ -101,7 +111,7 @@ def _pl_item(x):
 state_lock = threading.Lock()
 state = {{
     "file":       CONFIG.get("file") or "",
-    "loop":       _as_bool(CONFIG.get("loop"), default=True),    # clip loop (seamless)
+    "loop":       _as_bool(CONFIG.get("loop"), default=True),    # clip loop
     "paused":     False,
     "seek":       0.0,        # start offset (seconds) for the next (re)spawn
     "gen":        0,          # bumped on every (re)spawn -> feeders resync
@@ -121,7 +131,9 @@ state = {{
     "_base":      0.0,        # seek value used at last (re)spawn (position origin)
     "_eof_gen":   -1,         # last generation for which EOF was already handled
 }}
-procs = {{"video": None, "audio": None, "gen": -1}}
+# Moteur GStreamer courant (remplace les ex-process ffmpeg). gen suit state["gen"].
+engine = {{"pipeline": None, "vsink": None, "asink": None, "gen": -1, "playing": False}}
+engine_lock = threading.Lock()
 metrics_lock = threading.Lock()
 metrics = {{"fps": 0.0, "frame_index": 0, "playing": False,
             "video_max_gap_ms": 0.0, "source": None, "format_warning": "",
@@ -133,20 +145,14 @@ metrics = {{"fps": 0.0, "frame_index": 0, "playing": False,
 _dur_cache = {{}}
 _dur_lock = threading.Lock()
 
-# ─── Instrumentation : tail du stderr ffmpeg (diagnostic) ────────────────────
+# ─── Instrumentation : journal moteur (erreurs bus GStreamer, diagnostic) ────
+# Clé metrics conservée 'ffmpeg_log' pour compat UI ; contenu = messages moteur.
 ffmpeg_log = []
 ffmpeg_log_lock = threading.Lock()
-def _drain_stderr(p):
-    try:
-        for line in iter(p.stderr.readline, b""):
-            s = line.decode("utf-8", "replace").rstrip()
-            if not s:
-                continue
-            with ffmpeg_log_lock:
-                ffmpeg_log.append(s)
-                del ffmpeg_log[:-20]
-    except Exception:
-        pass
+def _log_engine(msg):
+    with ffmpeg_log_lock:
+        ffmpeg_log.append(str(msg))
+        del ffmpeg_log[:-20]
 
 bus_error = threading.Event()
 def _handle_sigbus(signum, frame):
@@ -254,6 +260,14 @@ def _resolve_path(f):
     if f.startswith("http://") or f.startswith("https://") or f.startswith("/"):
         return f
     return os.path.join(MEDIA_ROOT, f)
+
+def _to_uri(path):
+    """Chemin local OU URL → URI GStreamer (file://… pour un chemin local)."""
+    if not path:
+        return ""
+    if path.startswith("http://") or path.startswith("https://") or path.startswith("file://"):
+        return path
+    return Gst.filename_to_uri(path)
 
 
 # ─── shm producers ───────────────────────────────────────────────────────────
@@ -401,87 +415,108 @@ def _audio_factors():
     return f
 
 
-# ─── ffmpeg lifecycle ─────────────────────────────────────────────────────────
-def _atempo_chain(speed):
-    """atempo n'accepte que 0.5..2.0 ; décompose un facteur arbitraire en produit valide."""
-    s = speed
-    parts = []
-    while s > 2.0:
-        parts.append(2.0); s /= 2.0
-    while s < 0.5:
-        parts.append(0.5); s /= 0.5
-    parts.append(round(s, 4))
-    return ",".join("atempo=%g" % p for p in parts)
-
-def _spawn(kind, f, loop, seek, speed):
-    """ffmpeg produisant rawvideo (kind='video') OU s24le 8ch (kind='audio'). DEUX process
-    indépendants, chacun cadencé par son propre `-re` → pacing temps réel sans couplage."""
-    path = _resolve_path(f)
-    if not path:
-        return None
-    pre = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"]
-    if loop:
-        pre += ["-stream_loop", "-1"]
-    if seek and seek > 0:
-        pre += ["-ss", str(float(seek))]
-    pre += ["-i", path]
-    # sous-clip : -to borne la fin (relatif au -ss déjà appliqué via -copyts off par défaut)
-    with state_lock:
-        ip, op = state["in_point"], state["out_point"]
-    if op is not None and (ip is None or op > (ip or 0)):
-        # durée de lecture = out - max(in, seek)
-        dur = op - max(ip or 0.0, seek or 0.0)
-        if dur > 0:
-            pre += ["-t", str(round(dur, 3))]
-    spd = _norm_speed(speed)
-    if kind == "video":
-        vf = "scale=%d:%d" % (WIDTH, HEIGHT)
-        if abs(spd - 1.0) > 1e-3:
-            vf = "setpts=PTS/%g," % spd + vf
-        cmd = pre + ["-an", "-vf", vf, "-r", str(FPS),
-                     "-pix_fmt", PIX_FMT, "-f", "rawvideo", "pipe:1"]
-    else:
-        af = []
-        if abs(spd - 1.0) > 1e-3:
-            af = ["-af", _atempo_chain(spd)]
-        cmd = pre + ["-vn"] + af + ["-f", "s24be", "-ar", str(A_SAMPLE_RATE),
-                     "-ac", str(A_CHANNELS), "pipe:1"]
-    try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        threading.Thread(target=_drain_stderr, args=(p,), daemon=True).start()
-        return p
-    except Exception as e:
-        print("ffmpeg %s spawn failed: %s" % (kind, e))
-        return None
-
-def _kill(p):
-    if not p:
-        return
-    try:
-        p.terminate(); p.wait(timeout=2)
-    except Exception:
-        try: p.kill()
+# ─── moteur GStreamer ─────────────────────────────────────────────────────────
+def _teardown():
+    """Arrête et libère le pipeline courant."""
+    with engine_lock:
+        p = engine["pipeline"]
+        engine["pipeline"] = None; engine["vsink"] = None; engine["asink"] = None
+        engine["playing"] = False
+    if p is not None:
+        try: p.set_state(Gst.State.NULL)
         except Exception: pass
 
+def _build_pipeline(uri):
+    """Construit un pipeline uridecodebin → appsink vidéo (YUV au format shm) + appsink audio
+    (S24BE 8ch), tous deux sync=true (cadencés par l'horloge → calage A/V déterministe).
+    Le scaling/cadence vidéo et le rééchantillonnage audio sont gérés par GStreamer.
+    scaletempo préserve la hauteur tonale lors des changements de vitesse (seek rate)."""
+    vcaps = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/1,pixel-aspect-ratio=1/1"
+             % (_GST_VFMT, WIDTH, HEIGHT, FPS))
+    acaps = ("audio/x-raw,format=S24BE,channels=%d,rate=%d,layout=interleaved"
+             % (A_CHANNELS, A_SAMPLE_RATE))
+    desc = (
+        "uridecodebin name=dec "
+        "dec. ! queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! "
+        "%s ! appsink name=vsink sync=true max-buffers=6 drop=false "
+        "dec. ! queue max-size-time=300000000 ! audioconvert ! audioresample ! scaletempo ! "
+        "audioconvert ! %s ! appsink name=asink sync=true max-buffers=64 drop=false"
+        % (vcaps, acaps)
+    )
+    pipeline = Gst.parse_launch(desc)
+    # URI posée via set_property (sûr pour les chemins à espaces/caractères spéciaux).
+    pipeline.get_by_name("dec").set_property("uri", uri)
+    vsink = pipeline.get_by_name("vsink")
+    asink = pipeline.get_by_name("asink")
+    return pipeline, vsink, asink
+
+def _seek_segment(pipeline, rate, start_s, stop_s):
+    """Seek FLUSH+ACCURATE : démarre à start_s, borne à stop_s (out_point) si défini, applique
+    la vitesse `rate`. Appelé après préroll (PAUSED)."""
+    start = int(max(0.0, start_s) * Gst.SECOND)
+    if stop_s and stop_s > start_s:
+        stop_type = Gst.SeekType.SET; stop = int(stop_s * Gst.SECOND)
+    else:
+        stop_type = Gst.SeekType.NONE; stop = 0
+    flags = Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE
+    try:
+        pipeline.seek(float(rate), Gst.Format.TIME, flags,
+                      Gst.SeekType.SET, start, stop_type, stop)
+    except Exception as e:
+        _log_engine("seek failed: %s" % e)
+
 def restart():
-    """(Re)spawn both ffmpeg from the current state and bump the generation."""
+    """(Re)construit le pipeline GStreamer depuis l'état courant et incrémente la génération."""
     with state_lock:
         f, loop, seek, speed = state["file"], state["loop"], state["seek"], state["speed"]
-        # sous-clip ou playlist => pas de stream_loop seamless (on gère l'EOF nous-mêmes)
-        if state["out_point"] is not None or (state["pl_index"] >= 0 and state["playlist"]):
-            loop = False
+        ip, op = state["in_point"], state["out_point"]
+        is_playlist = (state["pl_index"] >= 0 and bool(state["playlist"]))
         state["gen"] += 1
         gen = state["gen"]
         state["_base"] = float(seek or 0.0)
-    _kill(procs["video"]); _kill(procs["audio"])
-    procs["video"] = _spawn("video", f, loop, seek, speed)
-    procs["audio"] = _spawn("audio", f, loop, seek, speed)
-    procs["gen"] = gen
+        paused = state["paused"]
+    _teardown()
+    uri = _to_uri(_resolve_path(f))
+    if not uri:
+        engine["gen"] = gen
+        with metrics_lock:
+            metrics["eof"] = False; metrics["position"] = float(seek or 0.0)
+        return
+    try:
+        pipeline, vsink, asink = _build_pipeline(uri)
+    except Exception as e:
+        _log_engine("build failed: %s" % e)
+        engine["gen"] = gen
+        return
+    # Préroll (PAUSED) puis seek (start/out/rate) puis lecture (ou reste PAUSED si demandé).
+    pipeline.set_state(Gst.State.PAUSED)
+    pipeline.get_state(2 * Gst.SECOND)   # attend le préroll (timeout 2 s)
+    # sous-clip : borne de fin = out (relatif au média) ; pas de borne en playlist sans out.
+    stop_s = op if (op is not None and (ip is None or op > (ip or 0))) else None
+    _seek_segment(pipeline, _norm_speed(speed), float(seek or 0.0), stop_s)
+    with engine_lock:
+        engine["pipeline"] = pipeline; engine["vsink"] = vsink; engine["asink"] = asink
+        engine["gen"] = gen; engine["playing"] = not paused
+    if not paused:
+        pipeline.set_state(Gst.State.PLAYING)
     with metrics_lock:
         metrics["eof"] = False
         metrics["position"] = float(seek or 0.0)
     _update_source_format(f)
     print("player restart gen=%d file=%r loop=%s seek=%s speed=%s" % (gen, f, loop, seek, speed))
+
+
+def _set_playing(want):
+    """Met le pipeline en PLAYING/PAUSED selon l'état pause (idempotent)."""
+    with engine_lock:
+        p = engine["pipeline"]
+        if p is None or engine["playing"] == want:
+            return
+        engine["playing"] = want
+    try:
+        p.set_state(Gst.State.PLAYING if want else Gst.State.PAUSED)
+    except Exception:
+        pass
 
 
 def _handle_eof(gen):
@@ -520,6 +555,11 @@ def _handle_eof(gen):
             state["seek"] = state["in_point"] or 0.0
             state["paused"] = False
             action = "restart"
+        elif state["loop"] and idx < 0 and state["out_point"] is None:
+            # clip seul en lecture bouclée : on relit depuis le point In (ou 0).
+            state["seek"] = state["in_point"] or 0.0
+            state["paused"] = False
+            action = "restart"
         else:
             action = state["end_action"]
         if action == "loop":
@@ -539,6 +579,31 @@ def _handle_eof(gen):
 # ─── feeders ──────────────────────────────────────────────────────────────────
 EMPTY_FRAME = _BLACK_B * (WIDTH * HEIGHT) + _NEUT_B * (2 * UV_W * UV_H)
 SILENCE     = bytes(A_CHUNK_SIZE)
+_PULL_TIMEOUT = int(0.2 * Gst.SECOND)   # try-pull-sample timeout (ns)
+
+def _sample_bytes(sample, expect):
+    """Octets bruts d'un buffer appsink, attendus de taille `expect`. None si indispo ; ''
+    (chaîne vide) si taille inattendue (padding/stride) → signalé, frame ignorée."""
+    buf = sample.get_buffer()
+    ok, info = buf.map(Gst.MapFlags.READ)
+    if not ok:
+        return None
+    try:
+        if expect and info.size != expect:
+            return ""        # taille inattendue (résolution non alignée / stride) → skip
+        return bytes(info.data)
+    finally:
+        buf.unmap(info)
+
+def _sample_pos_s(sample):
+    """Position média (s) depuis le PTS du buffer (segment-relatif). None si invalide."""
+    try:
+        pts = sample.get_buffer().pts
+        if pts is not None and pts != Gst.CLOCK_TIME_NONE:
+            return pts / float(Gst.SECOND)
+    except Exception:
+        pass
+    return None
 
 def video_feeder():
     f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
@@ -549,7 +614,6 @@ def video_feeder():
     last_write_t = time.time()
     win_max_gap = 0.0
     cur_gen = -1
-    play_frames = 0             # frames écrites depuis le dernier (re)spawn (pour la position)
     while True:
         if bus_error.is_set():
             bus_error.clear()
@@ -557,26 +621,35 @@ def video_feeder():
             except Exception: pass
             time.sleep(1)
             f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
-        if procs["gen"] != cur_gen:          # (re)spawn détecté -> resync compteur position
-            cur_gen = procs["gen"]; play_frames = 0
+        if engine["gen"] != cur_gen:          # (re)spawn détecté
+            cur_gen = engine["gen"]
         with state_lock:
             paused = state["paused"]
-            base = state["_base"]; speed = state["speed"]; end_action = state["end_action"]
         with metrics_lock:
             dur = metrics["duration"]
-        p = procs["video"]
-        if not paused and p is not None and p.stdout is not None:
-            buf = p.stdout.read(V_FRAME_SIZE)
-            if buf and len(buf) == V_FRAME_SIZE:
+        _set_playing(not paused)
+        vsink = engine["vsink"]
+        if not paused and vsink is not None:
+            sample = vsink.emit("try-pull-sample", _PULL_TIMEOUT)
+            if sample is not None:
+                buf = _sample_bytes(sample, V_FRAME_SIZE)
+                if buf == "":
+                    # taille inattendue : signale et patiente (évite la corruption shm).
+                    with metrics_lock:
+                        metrics["format_warning"] = ("Frame %d o ≠ attendu %d (résolution non "
+                                                     "alignée ?)" % (sample.get_buffer().get_size(), V_FRAME_SIZE))
+                    time.sleep(0.01); continue
+                if buf is None:
+                    time.sleep(0.005); continue
                 last_frame = buf
                 now2 = time.time()
                 gap = now2 - last_write_t; last_write_t = now2
                 if gap > win_max_gap: win_max_gap = gap
                 _write_video(shm, buf, idx); idx += 1
-                win_cnt += 1; play_frames += 1
-                pos = base + (play_frames / float(FPS)) * speed
-                if dur > 0:
-                    pos = pos % dur if pos > dur else pos
+                win_cnt += 1
+                pos = _sample_pos_s(sample)
+                if pos is None:
+                    pos = 0.0
                 el = now2 - win_start
                 upd = el >= 1.0
                 with metrics_lock:
@@ -593,16 +666,17 @@ def video_feeder():
                         state["cue"] = False; state["paused"] = True
                 continue
             else:
-                # EOF (no seamless loop) -> action de fin
+                # Pas d'échantillon : soit fin de flux (EOS), soit simple attente (cadencé).
+                eos = False
+                try: eos = bool(vsink.get_property("eos"))
+                except Exception: eos = False
+                if not eos:
+                    continue   # frame pas encore due (appsink sync) → on repatiente
                 with metrics_lock:
-                    metrics["playing"] = False
-                    metrics["fps"] = 0.0
+                    metrics["playing"] = False; metrics["fps"] = 0.0
                 win_cnt = 0; win_start = time.time()
                 _handle_eof(cur_gen)
-                # Si _handle_eof n'a pas relancé (freeze/black), on continue à rafraîchir
-                # l'en-tête shm à la cadence pour garder les consommateurs en vie : dernière
-                # image (freeze) ou image noire (black).
-                if procs["gen"] == cur_gen:
+                if engine["gen"] == cur_gen:
                     with state_lock: ea = state["end_action"]
                     frame = EMPTY_FRAME if ea == "black" else last_frame
                     _write_video(shm, frame, idx); idx += 1
@@ -623,43 +697,51 @@ def video_feeder():
             time.sleep(1.0 / FPS)
 
 def audio_feeder():
-    """Thread lisant le ffmpeg audio dédié → shm audio. Applique gain/mute/solo à chaud (numpy)
-    et publie les niveaux VU 8ch. Silence si pas de flux. Indépendant de la vidéo."""
+    """Thread tirant l'appsink audio → shm audio. Re-découpe les buffers GStreamer en chunks de
+    1 ms (A_CHUNK_SIZE), applique gain/mute/solo à chaud (numpy) et publie les niveaux VU 8ch.
+    Silence si pas de flux. Cadencé par l'horloge (appsink sync) comme la vidéo → A/V calé."""
     f_out, shm = _open_out("/dev/shm/" + AUDIO_SHM, A_TOTAL_SIZE)
     ci = 1
     peak = [0.0] * A_CHANNELS         # accumulateur VU (peak abs normalisé) sur fenêtre
     last_vu = time.time()
     FULL = float(2 ** 23)
+    acc = bytearray()                 # accumulateur pour re-découper en chunks de 1 ms
     while True:
         if bus_error.is_set():
             time.sleep(0.2)
         with state_lock:
             paused = state["paused"]
-        p = procs["audio"]
-        if not paused and p is not None and p.stdout is not None:
-            buf = p.stdout.read(A_CHUNK_SIZE)
-            if buf and len(buf) == A_CHUNK_SIZE:
+        asink = engine["asink"]
+        if not paused and asink is not None:
+            sample = asink.emit("try-pull-sample", _PULL_TIMEOUT)
+            if sample is not None:
+                raw = _sample_bytes(sample, 0)
+                if raw:
+                    acc.extend(raw)
+            # Émet autant de chunks de 1 ms que disponibles dans l'accumulateur.
+            while len(acc) >= A_CHUNK_SIZE:
+                buf = bytes(acc[:A_CHUNK_SIZE]); del acc[:A_CHUNK_SIZE]
                 arr = _decode_s24be(buf)
                 if arr is not None:
                     factors = _audio_factors()
                     if any(abs(g - 1.0) > 1e-3 for g in factors):
                         arr = (arr.astype("float64") * _np.array(factors)).astype("int64")
                         buf = _encode_s24be(arr)
-                    # VU : peak abs par canal
                     mx = _np.abs(arr).max(axis=0) if arr.shape[0] else _np.zeros(A_CHANNELS)
                     for c in range(min(A_CHANNELS, mx.shape[0])):
                         v = float(mx[c]) / FULL
                         if v > peak[c]: peak[c] = v
                 _write_audio(shm, buf, ci); ci += 1
-                now = time.time()
-                if now - last_vu >= 0.08:     # publie ~12 Hz, puis décroissance (peak hold)
-                    with metrics_lock:
-                        metrics["levels"] = [round(x, 4) for x in peak]
-                    peak = [x * 0.6 for x in peak]
-                    last_vu = now
-                continue
-            time.sleep(0.01)
+            now = time.time()
+            if now - last_vu >= 0.08:     # publie ~12 Hz, puis décroissance (peak hold)
+                with metrics_lock:
+                    metrics["levels"] = [round(x, 4) for x in peak]
+                peak = [x * 0.6 for x in peak]
+                last_vu = now
+            if sample is None:
+                time.sleep(0.002)
         else:
+            acc = bytearray()
             _write_audio(shm, SILENCE, ci); ci += 1
             now = time.time()
             if now - last_vu >= 0.2:
@@ -670,7 +752,7 @@ def audio_feeder():
 
 # ─── scrub thumbnail (binaire JPEG via le proxy plugin) ───────────────────────
 def _thumbnail(f, t):
-    """1 vignette JPEG 160x90 à l'instant t (s) du média. None si échec."""
+    """1 vignette JPEG 160x90 à l'instant t (s) du média via ffmpeg. None si échec."""
     path = _resolve_path(f)
     if not path:
         return None
@@ -686,6 +768,8 @@ def _thumbnail(f, t):
 
 
 # ─── HTTP : :8080 metrics + :8082 control ─────────────────────────────────────
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
 class MetricsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         with metrics_lock: payload = dict(metrics)

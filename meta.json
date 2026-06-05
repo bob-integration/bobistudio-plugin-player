@@ -1,8 +1,12 @@
 {
-  "version": "0.5.7",
-  "date": "2026-06-04",
+  "version": "0.6.0",
+  "date": "2026-06-05",
   "changes": {
     "Nouveautés": [
+      "Moteur de lecture réécrit en GStreamer (remplace ffmpeg) : décodage via uridecodebin → deux appsink (vidéo + audio) SYNCHRONISÉS sur l'horloge du pipeline → calage A/V déterministe (l'horloge cadence les deux essences, plus de -re/-itsoffset). Transport/playlist/rundown/VU/marques inchangés ; ffmpeg reste utilisé pour les durées (ffprobe) et les vignettes de scrub.",
+      "Exécution sous Docker (chemin compute, image bobi-media GStreamer+ffmpeg). Docker-only — créé via Réglages → Déploiement → Nœuds sur un nœud média ; volume média du nœud bind-monté sur /mnt/media. Cœurs dédiés épinglés (temps réel)."
+    ],
+    "Nouveautés (0.5.7)": [
       "Pipeline audio MXL en BIG-ENDIAN wire-native (s24be) : le shm audio porte désormais les octets du fil 2110-30 (plus de conversion). Migration ATOMIQUE de toute la chaîne audio (receiver_2110/sender_2110/streamer/recorder/player + VU multiview + sinus avsync) — à redéployer TOUS ENSEMBLE (un conteneur resté en s24le = audio cassé). Codecs FICHIER (recorder pcm_s24le) inchangés ; sortie 2110-30 sender = passthrough BE."
     ],
     "Nouveautés (0.5.6)": [
