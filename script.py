@@ -77,6 +77,16 @@ A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 VIDEO_SHM = HOSTNAME
 AUDIO_SHM = HOSTNAME + "_audio"
 
+# ─── ANC / timecode (ST 2110-40, format identique au receiver MTL : mtl_rx.c) ────
+# Slot = [u32 meta_num][u32 udw_fill] + meta_num × anc_meta_rec(8×u16) + udw_fill octets.
+# Header shm 64 o = [u64 index][u64 write_ts][u64 media_ts]. Ring 8 (= défaut data du sender TX).
+ANC_HDR   = 64
+ANC_RING  = 8
+ANC_SLOT  = 8192
+ANC_TOTAL = ANC_HDR + ANC_RING * ANC_SLOT
+ANC0_SHM  = HOSTNAME + "_anc_0"     # TC clip (embarqué du clip, sinon free-run 0)
+ANC1_SHM  = HOSTNAME + "_anc_1"     # TC Antenne (playlist : ascendant / décompte)
+
 def _norm_speed(v):
     try: v = float(v)
     except Exception: v = 1.0
@@ -128,6 +138,12 @@ state = {{
     "audio":      {{"mute": [False]*A_CHANNELS,
                     "solo": [False]*A_CHANNELS,
                     "gain": [1.0]*A_CHANNELS}},
+    # TC Antenne (niveau playlist) : mode 'up' (ascendant) | 'down' (décompte) ; cible du décompte
+    # 'playlist_end' (fin de playlist) | 'next_pause' (prochain item marqué pause).
+    "antenna_tc": {{"mode": str((CONFIG.get("antenna_tc") or {{}}).get("mode") or "up"),
+                    "target": str((CONFIG.get("antenna_tc") or {{}}).get("target") or "playlist_end")}},
+    "_clip_tc":   0,          # TC de départ du clip courant (en frames @FPS), 0 si non embarqué
+    "_ant_frames": 0,         # compteur antenne ascendant (frames jouées depuis reset playlist)
     "_base":      0.0,        # seek value used at last (re)spawn (position origin)
     "_eof_gen":   -1,         # last generation for which EOF was already handled
 }}
@@ -246,6 +262,7 @@ def _load_playlist(name):
         with state_lock:
             state["playlist"] = items
             state["pl_index"] = -1
+            state["_ant_frames"] = 0
         threading.Thread(target=_probe_playlist_durations, daemon=True).start()
         return items, None
     except Exception as e:
@@ -288,6 +305,85 @@ def _write_audio(shm, chunk_bytes, idx):
     off = A_HEADER_SIZE + slot * A_CHUNK_SIZE
     shm[off:off + A_CHUNK_SIZE] = chunk_bytes
     shm[0:24] = struct.pack("QQIHH", idx, time.time_ns(), A_SAMPLE_RATE, A_CHANNELS, 24)
+
+
+# ─── timecode : encodage ATC (SMPTE 12M / RP 188) dans un slot ANC shm ───────
+def _frames_to_tc(total):
+    """frames @FPS → (h, m, s, f), non-drop (df=0)."""
+    total = max(0, int(total))
+    f = total % FPS
+    secs = total // FPS
+    return (secs // 3600) % 24, (secs // 60) % 60, secs % 60, f
+
+def _tc_str_to_frames(tc):
+    """'HH:MM:SS:FF' ou 'HH:MM:SS;FF' → frames @FPS. 0 si vide/invalide."""
+    import re
+    m = re.match(r"\s*(\d+):(\d+):(\d+)[:;](\d+)", tc or "")
+    if not m:
+        return 0
+    h, mi, s, f = (int(x) for x in m.groups())
+    return (h * 3600 + mi * 60 + s) * FPS + f
+
+def _atc_slot(h, m, s, fr, df=0):
+    """Construit un slot ANC portant un paquet ATC (DID 0x60 SDID 0x60). Miroir EXACT de
+    decode_atc()/data_rx_thread() de mtl_rx.c : 8 octets BCD → 16 UDW (low/high nibble), 1 meta."""
+    b = [0] * 8
+    b[0] = (fr % 10) | (((fr // 10) & 0x03) << 4) | ((1 if df else 0) << 6)   # frames + DF
+    b[2] = (s % 10) | (((s // 10) & 0x07) << 4)                               # seconds
+    b[4] = (m % 10) | (((m // 10) & 0x07) << 4)                               # minutes
+    b[6] = (h % 10) | (((h // 10) & 0x03) << 4)                               # hours
+    udw = bytearray(16)
+    for i in range(8):
+        udw[2 * i]     = b[i] & 0x0f
+        udw[2 * i + 1] = (b[i] >> 4) & 0x0f
+    # anc_meta_rec : did, sdid, line, hori, udw_size, udw_offset, c, s (8×u16 LE)
+    meta = struct.pack("<8H", 0x60, 0x60, 9, 0, 16, 0, 0, 0)
+    head = struct.pack("<II", 1, 16)   # meta_num=1, udw_fill=16
+    return head + meta + bytes(udw)
+
+def _write_anc(shm, slot_bytes, idx):
+    slot = idx % ANC_RING
+    off = ANC_HDR + slot * ANC_SLOT
+    shm[off:off + len(slot_bytes)] = slot_bytes
+    shm[0:24] = struct.pack("QQQ", idx, time.time_ns(), 0)   # media_ts inconnu = 0
+
+def _probe_tc(path):
+    """TC embarqué de départ du média (tag 'timecode' piste ou conteneur) → frames @FPS. 0 sinon."""
+    if not path:
+        return 0
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-of", "default=nw=1:nk=1",
+             "-show_entries", "stream_tags=timecode:format_tags=timecode", path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+        lines = [l.strip() for l in out.stdout.decode("utf-8", "replace").splitlines() if l.strip()]
+        return _tc_str_to_frames(lines[0]) if lines else 0
+    except Exception:
+        return 0
+
+def _antenna_down_seconds_locked(pos):
+    """Secondes restantes pour le décompte antenne (appelé sous state_lock). Cible : fin de
+    playlist ou prochain item marqué pause. Hors playlist : restant du clip courant (→ out/durée)."""
+    pl = state["playlist"]; idx = state["pl_index"]
+    if not pl or idx < 0:
+        d = _dur_cached(_resolve_path(state["file"]))
+        end = state["out_point"] or d
+        return max(0.0, end - pos) if end else 0.0
+    target = state["antenna_tc"].get("target") or "playlist_end"
+    cur = pl[idx] if 0 <= idx < len(pl) else None
+    cur_dur = _dur_cached(_resolve_path(cur["file"])) if cur else 0.0
+    cur_end = (cur.get("out") if cur and cur.get("out") else cur_dur)
+    rem = max(0.0, cur_end - pos) if cur_end else 0.0
+    if target == "next_pause" and cur and cur.get("pause"):
+        return rem
+    for j in range(idx + 1, len(pl)):
+        it = pl[j]
+        d = _dur_cached(_resolve_path(it["file"]))
+        seg = (it.get("out") or d) - (it.get("in") or 0.0)
+        rem += max(0.0, seg)
+        if target == "next_pause" and it.get("pause"):
+            break
+    return rem
 
 
 # ─── probe source format + duration (diagnostic CPU scaling, timeline) ────────
@@ -503,6 +599,10 @@ def restart():
         metrics["eof"] = False
         metrics["position"] = float(seek or 0.0)
     _update_source_format(f)
+    # TC embarqué de départ du clip (pour la sortie ANC TC clip) ; 0 = free-run.
+    tcf = _probe_tc(_resolve_path(f))
+    with state_lock:
+        state["_clip_tc"] = tcf
     print("player restart gen=%d file=%r loop=%s seek=%s speed=%s" % (gen, f, loop, seek, speed))
 
 
@@ -750,6 +850,44 @@ def audio_feeder():
             time.sleep(0.001)
 
 
+# ─── feeder ANC timecode (2 flux 2110-40 : TC clip + TC Antenne) ──────────────
+def anc_feeder():
+    """Produit deux shm ANC cadencés à FPS : anc_0 = TC clip (TC embarqué + position, sinon
+    free-run 0) ; anc_1 = TC Antenne playlist (ascendant : frames jouées ; décompte : restant
+    jusqu'à la fin de playlist ou la prochaine pause). Suit la position (PTS) du moteur."""
+    f0, shm0 = _open_out("/dev/shm/" + ANC0_SHM, ANC_TOTAL)
+    f1, shm1 = _open_out("/dev/shm/" + ANC1_SHM, ANC_TOTAL)
+    idx = 1
+    interval = 1.0 / FPS
+    nxt = time.time()
+    while True:
+        if bus_error.is_set():
+            time.sleep(0.2)
+        with metrics_lock:
+            pos = float(metrics.get("position") or 0.0); playing = bool(metrics.get("playing"))
+        with state_lock:
+            base = int(state.get("_clip_tc") or 0)
+            mode = state["antenna_tc"].get("mode") or "up"
+            if playing and mode == "up":
+                state["_ant_frames"] = int(state.get("_ant_frames") or 0) + 1
+            ant_up = int(state.get("_ant_frames") or 0)
+            down_s = _antenna_down_seconds_locked(pos) if mode == "down" else 0.0
+        # anc_0 : TC clip
+        h, m, s, fr = _frames_to_tc(base + int(round(pos * FPS)))
+        _write_anc(shm0, _atc_slot(h, m, s, fr), idx)
+        # anc_1 : TC Antenne
+        ant_frames = ant_up if mode == "up" else int(round(down_s * FPS))
+        h, m, s, fr = _frames_to_tc(ant_frames)
+        _write_anc(shm1, _atc_slot(h, m, s, fr), idx)
+        idx += 1
+        nxt += interval
+        d = nxt - time.time()
+        if d < -interval:
+            nxt = time.time()      # gros retard → recale
+            d = 0.0
+        time.sleep(max(0.0, min(d, interval)))
+
+
 # ─── scrub thumbnail (binaire JPEG via le proxy plugin) ───────────────────────
 def _thumbnail(f, t):
     """1 vignette JPEG 160x90 à l'instant t (s) du média via ffmpeg. None si échec."""
@@ -811,6 +949,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "playlist": pl_out, "pl_index": s["pl_index"],
                 "pl_auto": s["pl_auto"], "pl_loop": s["pl_loop"],
                 "end_action": s["end_action"], "audio": s["audio"],
+                "antenna_tc": s["antenna_tc"],
                 "levels": m.get("levels", [0.0]*A_CHANNELS),
                 "source": m.get("source"),
                 "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS}},
@@ -920,6 +1059,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             items = [it for it in items if it["file"]]
             with state_lock:
                 state["playlist"] = items
+                state["_ant_frames"] = 0
                 if state["pl_index"] >= len(items):
                     state["pl_index"] = -1
             threading.Thread(target=_probe_playlist_durations, daemon=True).start()
@@ -992,6 +1132,19 @@ class ControlHandler(BaseHTTPRequestHandler):
             if mode not in ("freeze", "black", "loop", "next"): mode = "freeze"
             with state_lock: state["end_action"] = mode
             self._reply(200, {{"ok": True, "end_action": mode}})
+        elif path == "/antennatc":
+            # Réglage du TC Antenne (flux ANC anc_1) : mode up|down, cible playlist_end|next_pause,
+            # reset=True remet le compteur ascendant à zéro (début de playlist).
+            with state_lock:
+                if "mode" in body:
+                    mm = str(body.get("mode") or "up")
+                    state["antenna_tc"]["mode"] = mm if mm in ("up", "down") else "up"
+                if "target" in body:
+                    tg = str(body.get("target") or "playlist_end")
+                    state["antenna_tc"]["target"] = tg if tg in ("playlist_end", "next_pause") else "playlist_end"
+                if body.get("reset"):
+                    state["_ant_frames"] = 0
+            self._reply(200, {{"ok": True, "antenna_tc": state["antenna_tc"]}})
         elif path == "/audio":
             with state_lock:
                 au = state["audio"]
@@ -1014,6 +1167,7 @@ threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8080), MetricsHandler).se
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()
 threading.Thread(target=video_feeder, daemon=True).start()
 threading.Thread(target=audio_feeder, daemon=True).start()
+threading.Thread(target=anc_feeder, daemon=True).start()
 
 if state["playlist"]:
     threading.Thread(target=_probe_playlist_durations, daemon=True).start()
