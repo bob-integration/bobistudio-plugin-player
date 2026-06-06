@@ -39,6 +39,14 @@ PLAYLIST_DIR = os.path.join(MEDIA_ROOT, "Playlist")   # export/import des playli
 WIDTH      = int(CONFIG.get("width") or 1280)
 HEIGHT     = int(CONFIG.get("height") or 720)
 FPS        = int(round(float(CONFIG.get("fps") or 25))) or 25
+# Genlock PTP : cale la PHASE de sortie sur la grille epoch (frontières de trame alignées sur le
+# PTP). L'horloge du pipeline devient REALTIME (= CLOCK_REALTIME, disciplinée par phc2sys depuis le
+# PHC de la NIC) et le base_time est épinglé sur un point de grille. Les deux appsink partagent
+# cette horloge → A/V restent calés entre eux ET genlockés. phase_ms = décalage de phase optionnel.
+# Désactivable (free-run en phase, fréquence locale) — _as_bool n'est pas encore défini ici.
+_gl = CONFIG.get("genlock", True)
+GENLOCK = _gl if isinstance(_gl, bool) else str(_gl).strip().lower() in ("1", "true", "yes", "on")
+GENLOCK_PHASE_MS = float(CONFIG.get("genlock_phase_ms") or 0.0)
 
 # ─── shm formats (must match the MXL pipeline exactly) ───────────────────────
 CHROMA = str(CONFIG.get("chroma") or "422")
@@ -542,9 +550,44 @@ def _build_pipeline(uri):
     pipeline = Gst.parse_launch(desc)
     # URI posée via set_property (sûr pour les chemins à espaces/caractères spéciaux).
     pipeline.get_by_name("dec").set_property("uri", uri)
+    if GENLOCK:
+        # Horloge pipeline = REALTIME (CLOCK_REALTIME, disciplinée PTP par phc2sys). Les appsink
+        # sync=true se calent dessus → la FRÉQUENCE suit le PTP. La PHASE est ensuite alignée sur la
+        # grille epoch par _genlock_snap() après PLAYING (cf. ci-dessous). On NE touche PAS au
+        # start_time : GStreamer garde sa gestion normale du base_time (reprise après pause propre).
+        try:
+            clk = Gst.SystemClock.obtain()
+            clk.set_property("clock-type", Gst.ClockType.REALTIME)
+            pipeline.use_clock(clk)
+        except Exception as e:
+            _log_engine("genlock clock setup failed: %s" % e)
     vsink = pipeline.get_by_name("vsink")
     asink = pipeline.get_by_name("asink")
     return pipeline, vsink, asink
+
+
+def _genlock_snap(pipeline):
+    """Aligne la PHASE de sortie sur la grille epoch : snappe le base_time (posé par GStreamer au
+    passage PLAYING) sur le point de grille `≡ phase (mod période)` immédiatement inférieur. Comme
+    les running-times des trames sont des multiples de la période, toutes les émissions tombent
+    alors sur `k*période (+ phase)` depuis l'epoch = frontières de trame PTP. Décalage ≤ 1 période
+    (≤40 ms @25), une seule fois ; le régime permanent est parfaitement genlocké. Idempotent :
+    re-snappe à chaque PLAYING (spawn initial ET reprise après pause)."""
+    if not GENLOCK:
+        return
+    period = Gst.SECOND // FPS                        # ns/trame (exact pour FPS entier : 40 ms @25)
+    if period <= 0:
+        return
+    phase = int(GENLOCK_PHASE_MS * 1e6) % period
+    try:
+        base = pipeline.get_base_time()
+        if base == Gst.CLOCK_TIME_NONE:
+            return
+        off = (base - phase) % period                # 0..période-1 : avance le planning de `off`
+        if off:
+            pipeline.set_base_time(base - off)
+    except Exception as e:
+        _log_engine("genlock snap failed: %s" % e)
 
 def _seek_segment(pipeline, rate, start_s, stop_s):
     """Seek FLUSH+ACCURATE : démarre à start_s, borne à stop_s (out_point) si défini, applique
@@ -595,6 +638,7 @@ def restart():
         engine["gen"] = gen; engine["playing"] = not paused
     if not paused:
         pipeline.set_state(Gst.State.PLAYING)
+        _genlock_snap(pipeline)            # aligne la phase sur la grille epoch après PLAYING
     with metrics_lock:
         metrics["eof"] = False
         metrics["position"] = float(seek or 0.0)
@@ -615,6 +659,8 @@ def _set_playing(want):
         engine["playing"] = want
     try:
         p.set_state(Gst.State.PLAYING if want else Gst.State.PAUSED)
+        if want:
+            _genlock_snap(p)               # re-cale la phase sur la grille epoch à la reprise
     except Exception:
         pass
 

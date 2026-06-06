@@ -1,8 +1,11 @@
 {
-  "version": "0.6.1",
-  "date": "2026-06-05",
+  "version": "0.7.0",
+  "date": "2026-06-06",
   "changes": {
     "Nouveautés": [
+      "Genlock PTP (phase-lock) : la sortie est désormais calée en PHASE sur la grille epoch (frontières de trame alignées sur le PTP), pas seulement en fréquence. L'horloge du pipeline GStreamer devient REALTIME (CLOCK_REALTIME, disciplinée par phc2sys depuis le PHC de la NIC) et le base_time est snappé sur le point de grille k*période (+ phase) après chaque PLAYING (spawn et reprise après pause). Les deux appsink partagent l'horloge → calage A/V préservé ET genlock. Activé par défaut (deploy_defaults.genlock=true) ; genlock_phase_ms = décalage de phase optionnel ; désactivable (free-run en phase, fréquence verrouillée localement)."
+    ],
+    "Nouveautés (0.6.1)": [
       "Sortie timecode sur DEUX flux ST 2110-40 indépendants (essence data, format ANC identique au receiver MTL) : anc_0 = TC clip (TC embarqué du clip + position, sinon free-run depuis 0) ; anc_1 = TC Antenne au niveau playlist — mode ascendant (frames jouées) ou décompte jusqu'à la fin de playlist ou la prochaine pause (réglage /antennatc). Encodage ATC SMPTE 12M (DID/SDID 0x60), consommable par un sender 2110-40 ou le recorder.",
       "Moteur de lecture réécrit en GStreamer (remplace ffmpeg) : décodage via uridecodebin → deux appsink (vidéo + audio) SYNCHRONISÉS sur l'horloge du pipeline → calage A/V déterministe (l'horloge cadence les deux essences, plus de -re/-itsoffset). Transport/playlist/rundown/VU/marques inchangés ; ffmpeg reste utilisé pour les durées (ffprobe) et les vignettes de scrub.",
       "Exécution sous Docker (chemin compute, image bobi-media GStreamer+ffmpeg). Docker-only — créé via Réglages → Déploiement → Nœuds sur un nœud média ; volume média du nœud bind-monté sur /mnt/media. Cœurs dédiés épinglés (temps réel)."

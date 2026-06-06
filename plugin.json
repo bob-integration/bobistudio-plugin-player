@@ -8,7 +8,7 @@
     "label": "Player",
     "class": "mode-media"
   },
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8ch). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -34,7 +34,9 @@
     "playlist": [],
     "pl_auto": true,
     "pl_loop": false,
-    "antenna_tc": { "mode": "up", "target": "playlist_end" }
+    "antenna_tc": { "mode": "up", "target": "playlist_end" },
+    "genlock": true,
+    "genlock_phase_ms": 0.0
   },
   "media_volume": true,
   "resources": { "cores": 3, "memory": 2048, "pin": true },
