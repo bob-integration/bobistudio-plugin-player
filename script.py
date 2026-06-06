@@ -580,6 +580,10 @@ def _genlock_snap(pipeline):
         return
     phase = int(GENLOCK_PHASE_MS * 1e6) % period
     try:
+        # IMPORTANT : set_state(PLAYING) est ASYNCHRONE → le base_time du passage en PLAYING n'est
+        # posé qu'à la fin de la transition. On l'attend (get_state) avant de lire/snapper, sinon on
+        # snappe une valeur obsolète et la vraie transition repose ensuite un base non aligné.
+        pipeline.get_state(Gst.SECOND)
         base = pipeline.get_base_time()
         if base == Gst.CLOCK_TIME_NONE:
             return
