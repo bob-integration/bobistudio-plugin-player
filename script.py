@@ -18,7 +18,7 @@
 # hostname, plugin_version (accolades simples). TOUTE autre accolade littérale DOIT être
 # doublée, sinon str.format l'interprète comme un champ.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, mmap, struct, time, json, signal, threading, subprocess
+import os, mmap, struct, time, json, signal, threading, subprocess, collections
 
 try:
     import numpy as _np
@@ -302,17 +302,20 @@ def _open_out(path, size):
     f = open(path, "r+b")
     return f, mmap.mmap(f.fileno(), size)
 
-def _write_video(shm, frame_bytes, idx):
+def _write_video(shm, frame_bytes, idx, ts=None):
     slot = idx % V_RING_SIZE
     off = V_HEADER_SIZE + slot * V_FRAME_SIZE
     shm[off:off + V_FRAME_SIZE] = frame_bytes
-    shm[0:16] = struct.pack("QQ", idx, time.time_ns())
+    # write_ts = instant de présentation (grille PTP) quand fourni par le feeder genlocké, sinon
+    # horloge mur (chemins hérités). Sortie continue/alignée grille dans tous les états.
+    shm[0:16] = struct.pack("QQ", idx, ts if ts is not None else time.time_ns())
 
-def _write_audio(shm, chunk_bytes, idx):
+def _write_audio(shm, chunk_bytes, idx, ts=None):
     slot = idx % A_RING_SIZE
     off = A_HEADER_SIZE + slot * A_CHUNK_SIZE
     shm[off:off + A_CHUNK_SIZE] = chunk_bytes
-    shm[0:24] = struct.pack("QQIHH", idx, time.time_ns(), A_SAMPLE_RATE, A_CHANNELS, 24)
+    shm[0:24] = struct.pack("QQIHH", idx, ts if ts is not None else time.time_ns(),
+                            A_SAMPLE_RATE, A_CHANNELS, 24)
 
 
 # ─── timecode : encodage ATC (SMPTE 12M / RP 188) dans un slot ANC shm ───────
@@ -539,13 +542,20 @@ def _build_pipeline(uri):
              % (_GST_VFMT, WIDTH, HEIGHT, FPS))
     acaps = ("audio/x-raw,format=S24BE,channels=%d,rate=%d,layout=interleaved"
              % (A_CHANNELS, A_SAMPLE_RATE))
+    # appsink sync=false : décodage EN AVANCE (bufferisé). La cadence de SORTIE n'est plus possédée
+    # par l'appsink mais par la boucle-grille genlockée du video_feeder (et l'horloge de présentation
+    # partagée pour l'audio). Les buffers décodés sont consommés selon leur PTS (verrou A/V media_ts).
+    # En mode hérité (GENLOCK off) on garde sync=true (calage A/V via l'horloge pipeline).
+    _sync = "false" if GENLOCK else "true"
+    _vmax = (FPS * 2) if GENLOCK else 6
+    _amax = 256 if GENLOCK else 64
     desc = (
         "uridecodebin name=dec "
         "dec. ! queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! "
-        "%s ! appsink name=vsink sync=true max-buffers=6 drop=false "
+        "%s ! appsink name=vsink sync=%s max-buffers=%d drop=false "
         "dec. ! queue max-size-time=300000000 ! audioconvert ! audioresample ! scaletempo ! "
-        "audioconvert ! %s ! appsink name=asink sync=true max-buffers=64 drop=false"
-        % (vcaps, acaps)
+        "audioconvert ! %s ! appsink name=asink sync=%s max-buffers=%d drop=false"
+        % (vcaps, _sync, _vmax, acaps, _sync, _amax)
     )
     pipeline = Gst.parse_launch(desc)
     # URI posée via set_property (sûr pour les chemins à espaces/caractères spéciaux).
@@ -755,7 +765,147 @@ def _sample_pos_s(sample):
         pass
     return None
 
+
+# ─── Horloge de présentation partagée (verrou A/V déterministe par media_ts) ──────
+# Modèle unique média↔grille : media_time(G) = m0 + speed*(G - g0), G = instant de grille
+# (CLOCK_REALTIME ns, disciplinée PTP). Le video_feeder (maître) pose l'ancre ; l'audio_feeder
+# (esclave) lit media_time(G) pour présenter l'échantillon du même instant média que la vidéo
+# → A/V calé par construction, indépendant des rafales du décodeur.
+_PERIOD_NS = 1_000_000_000 // FPS                 # ns par trame (exact pour FPS entier)
+clk_lock = threading.Lock()
+_clk = {{"g0": None, "m0": 0.0, "speed": 1.0, "active": False}}
+
+def _clk_set(g0_ns, m0_s, speed):
+    with clk_lock:
+        _clk["g0"] = g0_ns; _clk["m0"] = float(m0_s); _clk["speed"] = float(speed); _clk["active"] = True
+
+def _clk_off():
+    with clk_lock:
+        _clk["active"] = False
+
+def _clk_media_time(g_ns):
+    """Position média (s) pour l'instant de grille g_ns, ou None si l'horloge n'est pas active."""
+    with clk_lock:
+        if not _clk["active"] or _clk["g0"] is None:
+            return None
+        return _clk["m0"] + _clk["speed"] * ((g_ns - _clk["g0"]) / 1e9)
+
+def _grid_now_ns():
+    return time.clock_gettime_ns(time.CLOCK_REALTIME)
+
+def _grid_sleep_until(deadline_ns):
+    """Dort jusqu'à l'instant de grille absolu deadline_ns (CLOCK_REALTIME). time.sleep est relatif
+    mais on recalcule le reste depuis l'horloge réelle à chaque tick → la grille absolue tient (pas
+    de dérive ; la gigue d'un tick est corrigée au suivant)."""
+    dt = (deadline_ns - _grid_now_ns()) / 1e9
+    if dt > 0:
+        time.sleep(dt)
+
 def video_feeder():
+    """MAÎTRE genlock : boucle cadencée sur la GRILLE PTP (CLOCK_REALTIME) qui écrit EXACTEMENT une
+    trame par tick dans TOUS les états (lecture/pause/freeze/chargement/clip-change) → signal continu,
+    jamais de rupture ni de saut de phase. write_ts = instant de grille. L'appsink (sync=false) décode
+    en avance ; on consomme par PTS selon l'horloge de présentation partagée (verrou A/V media_ts).
+    GENLOCK off → comportement hérité (_video_feeder_legacy)."""
+    if not GENLOCK:
+        return _video_feeder_legacy()
+    f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
+    idx = 1
+    last_frame = EMPTY_FRAME
+    vq = collections.deque()                 # (pts_s, bytes) trames décodées en avance
+    cur_gen = -1
+    g0 = None                                # ancre grille (ns) ; None = à (ré)ancrer
+    m0 = 0.0; cur_pos = 0.0; anchored_speed = 1.0
+    pending_m0 = 0.0                         # origine média à utiliser au prochain ancrage
+    period = _PERIOD_NS
+    win_cnt = 0; win_t0 = _grid_now_ns(); win_max_gap = 0; last_w = win_t0
+    next_deadline = ((_grid_now_ns() // period) + 2) * period
+    while True:
+        if bus_error.is_set():
+            bus_error.clear()
+            try: shm.close(); f_out.close()
+            except Exception: pass
+            time.sleep(1)
+            f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
+            next_deadline = ((_grid_now_ns() // period) + 2) * period
+        _grid_sleep_until(next_deadline)
+        G = next_deadline
+        if engine["gen"] != cur_gen:          # (re)spawn → ré-ancrage depuis le seek
+            cur_gen = engine["gen"]
+            vq.clear(); g0 = None
+            with state_lock: pending_m0 = float(state.get("_base") or 0.0)
+            cur_pos = pending_m0
+        with state_lock:
+            paused = state["paused"]; speed = float(state["speed"]); ea = state["end_action"]
+            cue = state.get("cue")
+        _set_playing(not paused)
+        vsink = engine["vsink"]
+        # draine les trames décodées (non bloquant) dans vq
+        if vsink is not None and not paused:
+            while True:
+                s = vsink.emit("try-pull-sample", 0)
+                if s is None: break
+                b = _sample_bytes(s, V_FRAME_SIZE)
+                if b is None: continue
+                if b == "":
+                    with metrics_lock:
+                        metrics["format_warning"] = ("Frame ≠ taille attendue %d (résolution non "
+                                                     "alignée ?)" % V_FRAME_SIZE)
+                    continue
+                p = _sample_pos_s(s)
+                vq.append((p if p is not None else cur_pos, b))
+                if len(vq) > FPS * 4: vq.popleft()
+        # changement de vitesse → ré-ancrer proprement depuis la position courante
+        if g0 is not None and abs(speed - anchored_speed) > 1e-3:
+            g0 = None; pending_m0 = cur_pos
+        active = False
+        if not paused and vsink is not None:
+            if g0 is None and vq:             # (ré)ancrage dès qu'une trame est décodée
+                m0 = pending_m0; g0 = G; anchored_speed = speed; _clk_set(g0, m0, speed)
+            if g0 is not None:
+                active = True
+                mt = m0 + speed * ((G - g0) / 1e9)
+                while vq and vq[0][0] <= mt + 1e-9:
+                    _, last_frame = vq.popleft()
+                cur_pos = mt
+                if not vq:                    # plus de trame due → fin de flux ?
+                    eos = False
+                    try: eos = bool(vsink.get_property("eos"))
+                    except Exception: eos = False
+                    if eos: _handle_eof(cur_gen)
+        if active:
+            frame = last_frame
+            if cue:
+                with state_lock:
+                    state["cue"] = False; state["paused"] = True
+        else:
+            # pause / freeze / chargement / no-media : image stable ; horloge audio inactive ;
+            # ré-ancrer depuis la position courante à la reprise.
+            g0 = None; pending_m0 = cur_pos; _clk_off()
+            with metrics_lock: eof = metrics["eof"]
+            frame = EMPTY_FRAME if (ea == "black" and (eof or last_frame is EMPTY_FRAME)) else last_frame
+        _write_video(shm, frame, idx, ts=G); idx += 1
+        # métriques (fenêtre ~1 s sur la grille)
+        gap = G - last_w; last_w = G
+        if gap > win_max_gap: win_max_gap = gap
+        win_cnt += 1
+        with metrics_lock:
+            metrics["playing"] = active
+            metrics["frame_index"] = idx
+            metrics["position"] = round(cur_pos, 2)
+            if not active: metrics["fps"] = 0.0
+            if G - win_t0 >= 1_000_000_000:
+                metrics["fps"] = round(win_cnt * 1e9 / (G - win_t0), 1) if active else 0.0
+                metrics["video_max_gap_ms"] = round(win_max_gap / 1e6, 1)
+        if G - win_t0 >= 1_000_000_000:
+            win_cnt = 0; win_t0 = G; win_max_gap = 0
+        next_deadline += period
+        nown = _grid_now_ns()
+        if next_deadline < nown - period:     # stall système → re-aligne sans rafale
+            next_deadline = ((nown // period) + 1) * period
+
+
+def _video_feeder_legacy():
     f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
     idx = 1
     win_cnt = 0                 # fps sur fenêtre glissante (~1s)
@@ -847,9 +997,82 @@ def video_feeder():
             time.sleep(1.0 / FPS)
 
 def audio_feeder():
-    """Thread tirant l'appsink audio → shm audio. Re-découpe les buffers GStreamer en chunks de
-    1 ms (A_CHUNK_SIZE), applique gain/mute/solo à chaud (numpy) et publie les niveaux VU 8ch.
-    Silence si pas de flux. Cadencé par l'horloge (appsink sync) comme la vidéo → A/V calé."""
+    """ESCLAVE genlock : écrit un chunk de 1 ms par tick de GRILLE PTP, en continu dans tous les
+    états (silence si pas de flux). Pour l'instant de grille G, lit l'échantillon à la position média
+    media_time(G) (horloge de présentation partagée posée par le video_feeder) dans un ring PCM indexé
+    par temps média → l'audio de `mt` sort au MÊME instant de grille que la vidéo de `mt` (verrou A/V
+    déterministe, insensible aux rafales du décodeur). Vitesse ≠ 1 : silence (scaletempo casse le
+    mapping linéaire). GENLOCK off → comportement hérité (_audio_feeder_legacy)."""
+    if not GENLOCK:
+        return _audio_feeder_legacy()
+    f_out, shm = _open_out("/dev/shm/" + AUDIO_SHM, A_TOTAL_SIZE)
+    ci = 1
+    peak = [0.0] * A_CHANNELS
+    last_vu = _grid_now_ns()
+    FULL = float(2 ** 23)
+    FB = A_CHANNELS * 3                       # octets par échantillon (s24be 8ch)
+    abuf = bytearray()                        # PCM décodé contigu
+    abase = None                              # temps média (s) de abuf[0] ; None = à (ré)initialiser
+    cur_gen = -1
+    achunk_ns = 1_000_000                     # 1 ms
+    next_deadline = ((_grid_now_ns() // achunk_ns) + 2) * achunk_ns
+    while True:
+        if bus_error.is_set():
+            time.sleep(0.2)
+            next_deadline = ((_grid_now_ns() // achunk_ns) + 2) * achunk_ns
+        _grid_sleep_until(next_deadline)
+        G = next_deadline
+        if engine["gen"] != cur_gen:
+            cur_gen = engine["gen"]; abuf = bytearray(); abase = None
+        with state_lock:
+            paused = state["paused"]; speed = float(state["speed"])
+        asink = engine["asink"]
+        # draine l'audio décodé (non bloquant) dans le ring indexé média
+        if asink is not None and not paused:
+            while True:
+                s = asink.emit("try-pull-sample", 0)
+                if s is None: break
+                raw = _sample_bytes(s, 0)
+                if not raw: continue
+                if abase is None:
+                    p = _sample_pos_s(s)
+                    abase = p if p is not None else 0.0
+                abuf.extend(raw)
+        out = SILENCE
+        mt = _clk_media_time(G)
+        if mt is not None and abase is not None and abs(speed - 1.0) <= 1e-3:
+            bo = int(round((mt - abase) * A_SAMPLE_RATE)) * FB
+            if 0 <= bo and bo + A_CHUNK_SIZE <= len(abuf):
+                buf = bytes(abuf[bo:bo + A_CHUNK_SIZE])
+                arr = _decode_s24be(buf)
+                if arr is not None:
+                    factors = _audio_factors()
+                    if any(abs(g - 1.0) > 1e-3 for g in factors):
+                        arr = (arr.astype("float64") * _np.array(factors)).astype("int64")
+                        buf = _encode_s24be(arr)
+                    mx = _np.abs(arr).max(axis=0) if arr.shape[0] else _np.zeros(A_CHANNELS)
+                    for c in range(min(A_CHANNELS, mx.shape[0])):
+                        v = float(mx[c]) / FULL
+                        if v > peak[c]: peak[c] = v
+                out = buf
+                # rogne le ring derrière la position de lecture (garde ~0.5 s de marge)
+                margin = A_SAMPLE_RATE // 2 * FB
+                if bo > margin:
+                    drop = bo - margin
+                    del abuf[:drop]; abase += (drop // FB) / float(A_SAMPLE_RATE)
+        _write_audio(shm, out, ci, ts=G); ci += 1
+        # VU ~12 Hz avec peak-hold décroissant
+        if G - last_vu >= 80_000_000:
+            with metrics_lock:
+                metrics["levels"] = [round(x, 4) for x in peak]
+            peak = [x * 0.6 for x in peak]; last_vu = G
+        next_deadline += achunk_ns
+        nown = _grid_now_ns()
+        if next_deadline < nown - achunk_ns:
+            next_deadline = ((nown // achunk_ns) + 1) * achunk_ns
+
+
+def _audio_feeder_legacy():
     f_out, shm = _open_out("/dev/shm/" + AUDIO_SHM, A_TOTAL_SIZE)
     ci = 1
     peak = [0.0] * A_CHANNELS         # accumulateur VU (peak abs normalisé) sur fenêtre

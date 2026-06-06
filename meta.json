@@ -1,8 +1,12 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "date": "2026-06-06",
   "changes": {
     "Nouveautés": [
+      "Sortie shm CONTINUE et genlockée en PERMANENCE : le video_feeder est désormais une boucle-maître cadencée sur la grille PTP (CLOCK_REALTIME) qui écrit exactement une trame par tick dans TOUS les états — lecture, pause, freeze, chargement, changement de clip — sans rupture de signal ni saut de phase (avant : 3 chemins distincts, sleep(1/FPS) libre en pause/freeze → la phase sautait à chaque transition et dérivait à ~24,4 fps en freeze). write_ts = instant de présentation (grille), identique dans tous les états.",
+      "Verrou A/V DÉTERMINISTE par media_ts : une horloge de présentation partagée (media_time(G)=m0+speed·(G−g0)) pilote vidéo ET audio. Les appsink passent en sync=false (décodage en avance) ; la vidéo consomme par PTS et l'audio lit, dans un ring PCM indexé par temps média, l'échantillon de media_time(G) → l'audio et la vidéo d'un même instant média sortent au même instant de grille (calage A/V par construction, insensible aux rafales du décodeur, fini le réglage à l'oreille). Vitesse ≠ 1 : audio en silence (limite connue, scaletempo casse le mapping linéaire). Repli GENLOCK=off = comportement appsink-paced hérité."
+    ],
+    "Nouveautés (0.7.0)": [
       "Genlock PTP (phase-lock) : la sortie est désormais calée en PHASE sur la grille epoch (frontières de trame alignées sur le PTP), pas seulement en fréquence. L'horloge du pipeline GStreamer devient REALTIME (CLOCK_REALTIME, disciplinée par phc2sys depuis le PHC de la NIC) et le base_time est snappé sur le point de grille k*période (+ phase) après chaque PLAYING (spawn et reprise après pause). Les deux appsink partagent l'horloge → calage A/V préservé ET genlock. Activé par défaut (deploy_defaults.genlock=true) ; genlock_phase_ms = décalage de phase optionnel ; désactivable (free-run en phase, fréquence verrouillée localement)."
     ],
     "Nouveautés (0.6.1)": [
