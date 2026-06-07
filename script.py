@@ -38,7 +38,24 @@ MEDIA_ROOT = CONFIG.get("media_root") or "/mnt/media"
 PLAYLIST_DIR = os.path.join(MEDIA_ROOT, "Playlist")   # export/import des playlists (.json)
 WIDTH      = int(CONFIG.get("width") or 1280)
 HEIGHT     = int(CONFIG.get("height") or 720)
-FPS        = int(round(float(CONFIG.get("fps") or 25))) or 25
+
+def _rate_nd(v):
+    """Cadence → (num, den) EXACT. Accepte 25, 29.97, "30000/1001". Fractionnaire NTSC = N*1000/1001
+    (29.97→30000/1001, 59.94→60000/1001, 23.976→24000/1001). Entier → (n, 1)."""
+    try:
+        if isinstance(v, str) and "/" in v:
+            a, b = v.split("/"); return int(a), int(b)
+        f = float(v or 25)
+    except Exception:
+        return 25, 1
+    n = round(f)
+    if abs(f - n) < 0.01:
+        return (n or 25), 1
+    nominal = round(f * 1001.0 / 1000.0)          # 29.97→30, 59.94→60, 23.976→24
+    return nominal * 1000, 1001
+
+FPS_NUM, FPS_DEN = _rate_nd(CONFIG.get("fps") or 25)
+FPS        = max(1, round(FPS_NUM / FPS_DEN))     # entier (TC, affichage, fenêtres métriques)
 # Genlock PTP : cale la PHASE de sortie sur la grille epoch (frontières de trame alignées sur le
 # PTP). L'horloge du pipeline devient REALTIME (= CLOCK_REALTIME, disciplinée par phc2sys depuis le
 # PHC de la NIC) et le base_time est épinglé sur un point de grille. Les deux appsink partagent
@@ -538,8 +555,8 @@ def _build_pipeline(uri):
     (S24BE 8ch), tous deux sync=true (cadencés par l'horloge → calage A/V déterministe).
     Le scaling/cadence vidéo et le rééchantillonnage audio sont gérés par GStreamer.
     scaletempo préserve la hauteur tonale lors des changements de vitesse (seek rate)."""
-    vcaps = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/1,pixel-aspect-ratio=1/1"
-             % (_GST_VFMT, WIDTH, HEIGHT, FPS))
+    vcaps = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1"
+             % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN))
     acaps = ("audio/x-raw,format=S24BE,channels=%d,rate=%d,layout=interleaved"
              % (A_CHANNELS, A_SAMPLE_RATE))
     # appsink sync=false : décodage EN AVANCE (bufferisé). La cadence de SORTIE n'est plus possédée
@@ -771,7 +788,13 @@ def _sample_pos_s(sample):
 # (CLOCK_REALTIME ns, disciplinée PTP). Le video_feeder (maître) pose l'ancre ; l'audio_feeder
 # (esclave) lit media_time(G) pour présenter l'échantillon du même instant média que la vidéo
 # → A/V calé par construction, indépendant des rafales du décodeur.
-_PERIOD_NS = 1_000_000_000 // FPS                 # ns par trame (exact pour FPS entier)
+_PERIOD_NS = (1_000_000_000 * FPS_DEN) // FPS_NUM  # période NOMINALE ns (catch-up/tolérances)
+# Grille PTP RATIONNELLE (exacte pour cadences fractionnaires NTSC) : trame k à l'instant epoch
+# round(k * 1e9 * den/num) ns (arithmétique entière). _grid_k = index de trame à un instant ns.
+def _grid_k(ns):
+    return (ns * FPS_NUM) // (1_000_000_000 * FPS_DEN)
+def _grid_ns(k):
+    return (k * 1_000_000_000 * FPS_DEN) // FPS_NUM
 clk_lock = threading.Lock()
 _clk = {{"g0": None, "m0": 0.0, "speed": 1.0, "active": False}}
 
@@ -817,9 +840,9 @@ def video_feeder():
     g0 = None                                # ancre grille (ns) ; None = à (ré)ancrer
     m0 = 0.0; cur_pos = 0.0; anchored_speed = 1.0
     pending_m0 = 0.0                         # origine média à utiliser au prochain ancrage
-    period = _PERIOD_NS
+    period = _PERIOD_NS                       # période nominale (métriques/catch-up)
     win_cnt = 0; win_t0 = _grid_now_ns(); win_max_gap = 0; last_w = win_t0
-    next_deadline = ((_grid_now_ns() // period) + 2) * period
+    kf = _grid_k(_grid_now_ns()) + 2          # index de trame de grille (cadence rationnelle exacte)
     while True:
         if bus_error.is_set():
             bus_error.clear()
@@ -827,9 +850,9 @@ def video_feeder():
             except Exception: pass
             time.sleep(1)
             f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
-            next_deadline = ((_grid_now_ns() // period) + 2) * period
-        _grid_sleep_until(next_deadline)
-        G = next_deadline
+            kf = _grid_k(_grid_now_ns()) + 2
+        G = _grid_ns(kf)
+        _grid_sleep_until(G)
         if engine["gen"] != cur_gen:          # (re)spawn → ré-ancrage depuis le seek
             cur_gen = engine["gen"]
             vq.clear(); g0 = None
@@ -899,10 +922,10 @@ def video_feeder():
                 metrics["video_max_gap_ms"] = round(win_max_gap / 1e6, 1)
         if G - win_t0 >= 1_000_000_000:
             win_cnt = 0; win_t0 = G; win_max_gap = 0
-        next_deadline += period
+        kf += 1
         nown = _grid_now_ns()
-        if next_deadline < nown - period:     # stall système → re-aligne sans rafale
-            next_deadline = ((nown // period) + 1) * period
+        if _grid_ns(kf) < nown - period:      # stall système → re-aligne sans rafale (sur la grille)
+            kf = _grid_k(nown) + 1
 
 
 def _video_feeder_legacy():

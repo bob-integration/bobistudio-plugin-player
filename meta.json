@@ -1,8 +1,9 @@
 {
-  "version": "0.8.0",
-  "date": "2026-06-06",
+  "version": "0.9.0",
+  "date": "2026-06-07",
   "changes": {
     "Nouveautés": [
+      "Cadences FRACTIONNAIRES natives (29.97/59.94/23.976) : la grille genlock est désormais RATIONNELLE (num/den, arithmétique entière exacte) — trame k à l'instant epoch round(k*1e9*den/num) ns — au lieu d'une période entière 1e9//fps (qui dérivait de 0,1 % en 29.97). _rate_nd() mappe 29.97→30000/1001, 59.94→60000/1001, 23.976→24000/1001 (et accepte la forme \"30000/1001\") ; les caps GStreamer passent en framerate=num/den. Validé banc en 29.97 : période 33,3667 ms, fps réel 29,9700 exact. Entier (25/50) inchangé.",
       "Sortie shm CONTINUE et genlockée en PERMANENCE : le video_feeder est désormais une boucle-maître cadencée sur la grille PTP (CLOCK_REALTIME) qui écrit exactement une trame par tick dans TOUS les états — lecture, pause, freeze, chargement, changement de clip — sans rupture de signal ni saut de phase (avant : 3 chemins distincts, sleep(1/FPS) libre en pause/freeze → la phase sautait à chaque transition et dérivait à ~24,4 fps en freeze). write_ts = instant de présentation (grille), identique dans tous les états.",
       "Verrou A/V DÉTERMINISTE par media_ts : une horloge de présentation partagée (media_time(G)=m0+speed·(G−g0)) pilote vidéo ET audio. Les appsink passent en sync=false (décodage en avance) ; la vidéo consomme par PTS et l'audio lit, dans un ring PCM indexé par temps média, l'échantillon de media_time(G) → l'audio et la vidéo d'un même instant média sortent au même instant de grille (calage A/V par construction, insensible aux rafales du décodeur, fini le réglage à l'oreille). Vitesse ≠ 1 : audio en silence (limite connue, scaletempo casse le mapping linéaire). Repli GENLOCK=off = comportement appsink-paced hérité."
     ],
