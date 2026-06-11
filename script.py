@@ -96,7 +96,7 @@ A_CHANNELS    = 8
 A_HEADER_SIZE = 64
 A_RING_SIZE   = CONFIG.get("shm_audio_ring", 100)
 A_SPMS        = A_SAMPLE_RATE // 1000                  # samples per ms per channel (48)
-A_CHUNK_SIZE  = A_SPMS * A_CHANNELS * 3                # 1152 (1 ms s24le 8ch)
+A_CHUNK_SIZE  = A_SPMS * A_CHANNELS * 3                # 1152 (1 ms s24be 8ch)
 A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 
 VIDEO_SHM = HOSTNAME
