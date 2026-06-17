@@ -21,7 +21,7 @@ Le TC affiché est **interpolé à 60fps** entre les polls serveur (100ms). La t
 
 ## Projet / Stockage
 
-Si le container est associé à un projet, une bannière indique le projet. Les fichiers proviennent du dossier `/mnt/media` scopé au projet.
+Si le conteneur est associé à un projet, une bannière indique le projet. Les fichiers proviennent du dossier `/mnt/media` scopé au projet.
 
 ## Envoyer vers la playlist depuis le Stockage
 
