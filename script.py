@@ -19,6 +19,8 @@
 # doublée, sinon str.format l'interprète comme un champ.
 # ─────────────────────────────────────────────────────────────────────────────
 import os, mmap, struct, time, json, signal, threading, subprocess, collections
+import numpy as np
+import bobimxl   # migration MXL Phase 1 : sortie VIDÉO via Writer (audio + ANC = legacy, Phase 2)
 
 try:
     import numpy as _np
@@ -99,6 +101,7 @@ A_SPMS        = A_SAMPLE_RATE // 1000                  # samples per ms per chan
 A_CHUNK_SIZE  = A_SPMS * A_CHANNELS * 3                # 1152 (1 ms s24be 8ch)
 A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 
+inst = bobimxl.Instance()   # domaine MXL ($MXL_DOMAIN ou /dev/shm/mxl) — sortie vidéo
 VIDEO_SHM = HOSTNAME
 AUDIO_SHM = HOSTNAME + "_audio"
 
@@ -319,13 +322,15 @@ def _open_out(path, size):
     f = open(path, "r+b")
     return f, mmap.mmap(f.fileno(), size)
 
-def _write_video(shm, frame_bytes, idx, ts=None):
-    slot = idx % V_RING_SIZE
-    off = V_HEADER_SIZE + slot * V_FRAME_SIZE
-    shm[off:off + V_FRAME_SIZE] = frame_bytes
-    # write_ts = instant de présentation (grille PTP) quand fourni par le feeder genlocké, sinon
-    # horloge mur (chemins hérités). Sortie continue/alignée grille dans tous les états.
-    shm[0:16] = struct.pack("QQ", idx, ts if ts is not None else time.time_ns())
+def _write_video(w, frame_bytes, idx, ts=None):
+    """Écrit une trame dans le flux vidéo MXL (Writer). Index = TAI (genlock) ou compteur libre
+    selon le mode du Writer ; le genlock vient de la CADENCE du feeder (écriture sur la grille)."""
+    try:
+        _i, gi, vw = w.open_grain()
+        vw[:len(frame_bytes)] = np.frombuffer(frame_bytes, dtype=np.uint8)
+        w.commit(gi)
+    except Exception:
+        pass
 
 def _write_audio(shm, chunk_bytes, idx, ts=None):
     slot = idx % A_RING_SIZE
@@ -832,7 +837,8 @@ def video_feeder():
     GENLOCK off → comportement hérité (_video_feeder_legacy)."""
     if not GENLOCK:
         return _video_feeder_legacy()
-    f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
+    shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
+                         index_mode="tai")   # genlock : index TAI sur la grille
     idx = 1
     last_frame = EMPTY_FRAME
     vq = collections.deque()                 # (pts_s, bytes) trames décodées en avance
@@ -846,10 +852,11 @@ def video_feeder():
     while True:
         if bus_error.is_set():
             bus_error.clear()
-            try: shm.close(); f_out.close()
+            try: shm.close()
             except Exception: pass
             time.sleep(1)
-            f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
+            shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
+                                 FPS_NUM, FPS_DEN, index_mode="tai")
             kf = _grid_k(_grid_now_ns()) + 2
         G = _grid_ns(kf)
         _grid_sleep_until(G)
@@ -929,7 +936,8 @@ def video_feeder():
 
 
 def _video_feeder_legacy():
-    f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
+    shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
+                         index_mode="free")   # cadence libre
     idx = 1
     win_cnt = 0                 # fps sur fenêtre glissante (~1s)
     win_start = time.time()
@@ -940,10 +948,11 @@ def _video_feeder_legacy():
     while True:
         if bus_error.is_set():
             bus_error.clear()
-            try: shm.close(); f_out.close()
+            try: shm.close()
             except Exception: pass
             time.sleep(1)
-            f_out, shm = _open_out("/dev/shm/" + VIDEO_SHM, V_TOTAL_SIZE)
+            shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
+                                 FPS_NUM, FPS_DEN, index_mode="free")
         if engine["gen"] != cur_gen:          # (re)spawn détecté
             cur_gen = engine["gen"]
         with state_lock:
