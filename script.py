@@ -332,12 +332,25 @@ def _write_video(w, frame_bytes, idx, ts=None):
     except Exception:
         pass
 
-def _write_audio(shm, chunk_bytes, idx, ts=None):
-    slot = idx % A_RING_SIZE
-    off = A_HEADER_SIZE + slot * A_CHUNK_SIZE
-    shm[off:off + A_CHUNK_SIZE] = chunk_bytes
-    shm[0:24] = struct.pack("QQIHH", idx, ts if ts is not None else time.time_ns(),
-                            A_SAMPLE_RATE, A_CHANNELS, 24)
+# Migration MXL Phase 3 : la sortie audio n'est plus un ring shm s24be mais un FLUX MXL de samples
+# float32 (bobimxl.AudioWriter). Le décodage GStreamer reste en S24BE (caps inchangées) ; on convertit
+# en float32 normalisé [-1,1] juste avant l'écriture. index TAI en genlock (grille 48 kHz), libre sinon.
+A_FULL32 = float(2 ** 23)                                  # pleine échelle 24 bits
+SILENCE_ARR = (_np.zeros((A_SPMS, A_CHANNELS), dtype=_np.float32) if _np is not None else None)
+
+def _open_audio_writer():
+    return bobimxl.AudioWriter(inst, AUDIO_SHM, channels=A_CHANNELS, sample_rate=A_SAMPLE_RATE,
+                               index_mode=("tai" if GENLOCK else "free"))
+
+def _emit_audio(aw, arr_i32):
+    """Écrit un bloc audio dans le flux MXL. `arr_i32` = int32 (n,8) déjà gainé, ou None = silence."""
+    if aw is None:
+        return
+    f = SILENCE_ARR if (arr_i32 is None or _np is None) else (arr_i32.astype(_np.float32) / A_FULL32)
+    try:
+        aw.write(f)
+    except Exception:
+        pass
 
 
 # ─── timecode : encodage ATC (SMPTE 12M / RP 188) dans un slot ANC shm ───────
@@ -374,11 +387,16 @@ def _atc_slot(h, m, s, fr, df=0):
     head = struct.pack("<II", 1, 16)   # meta_num=1, udw_fill=16
     return head + meta + bytes(udw)
 
-def _write_anc(shm, slot_bytes, idx):
-    slot = idx % ANC_RING
-    off = ANC_HDR + slot * ANC_SLOT
-    shm[off:off + len(slot_bytes)] = slot_bytes
-    shm[0:24] = struct.pack("QQQ", idx, time.time_ns(), 0)   # media_ts inconnu = 0
+def _write_anc(w, slot_bytes):
+    """Écrit un grain ANC (data MXL, video/smpte291) : payload = sérialisation meta+udw (cf.
+    _atc_slot), format IDENTIQUE à mtl_rx.c → lisible par multiview/recorder. Migration MXL Phase 3."""
+    try:
+        _i, gi, dv = w.open_grain()
+        n = min(len(slot_bytes), dv.size)
+        dv[:n] = np.frombuffer(slot_bytes, dtype=np.uint8)[:n]
+        w.commit(gi)
+    except Exception:
+        pass
 
 def _probe_tc(path):
     """TC embarqué de départ du média (tag 'timecode' piste ou conteneur) → frames @FPS. 0 sinon."""
@@ -1037,8 +1055,7 @@ def audio_feeder():
     mapping linéaire). GENLOCK off → comportement hérité (_audio_feeder_legacy)."""
     if not GENLOCK:
         return _audio_feeder_legacy()
-    f_out, shm = _open_out("/dev/shm/" + AUDIO_SHM, A_TOTAL_SIZE)
-    ci = 1
+    aw = _open_audio_writer()
     peak = [0.0] * A_CHANNELS
     last_vu = _grid_now_ns()
     FULL = float(2 ** 23)
@@ -1070,7 +1087,7 @@ def audio_feeder():
                     p = _sample_pos_s(s)
                     abase = p if p is not None else 0.0
                 abuf.extend(raw)
-        out = SILENCE
+        out_arr = None                            # None = silence
         mt = _clk_media_time(G)
         if mt is not None and abase is not None and abs(speed - 1.0) <= 1e-3:
             bo = int(round((mt - abase) * A_SAMPLE_RATE)) * FB
@@ -1081,18 +1098,17 @@ def audio_feeder():
                     factors = _audio_factors()
                     if any(abs(g - 1.0) > 1e-3 for g in factors):
                         arr = (arr.astype("float64") * _np.array(factors)).astype("int64")
-                        buf = _encode_s24be(arr)
                     mx = _np.abs(arr).max(axis=0) if arr.shape[0] else _np.zeros(A_CHANNELS)
                     for c in range(min(A_CHANNELS, mx.shape[0])):
                         v = float(mx[c]) / FULL
                         if v > peak[c]: peak[c] = v
-                out = buf
+                    out_arr = arr
                 # rogne le ring derrière la position de lecture (garde ~0.5 s de marge)
                 margin = A_SAMPLE_RATE // 2 * FB
                 if bo > margin:
                     drop = bo - margin
                     del abuf[:drop]; abase += (drop // FB) / float(A_SAMPLE_RATE)
-        _write_audio(shm, out, ci, ts=G); ci += 1
+        _emit_audio(aw, out_arr)
         # VU ~12 Hz avec peak-hold décroissant
         if G - last_vu >= 80_000_000:
             with metrics_lock:
@@ -1105,8 +1121,7 @@ def audio_feeder():
 
 
 def _audio_feeder_legacy():
-    f_out, shm = _open_out("/dev/shm/" + AUDIO_SHM, A_TOTAL_SIZE)
-    ci = 1
+    aw = _open_audio_writer()
     peak = [0.0] * A_CHANNELS         # accumulateur VU (peak abs normalisé) sur fenêtre
     last_vu = time.time()
     FULL = float(2 ** 23)
@@ -1131,12 +1146,11 @@ def _audio_feeder_legacy():
                     factors = _audio_factors()
                     if any(abs(g - 1.0) > 1e-3 for g in factors):
                         arr = (arr.astype("float64") * _np.array(factors)).astype("int64")
-                        buf = _encode_s24be(arr)
                     mx = _np.abs(arr).max(axis=0) if arr.shape[0] else _np.zeros(A_CHANNELS)
                     for c in range(min(A_CHANNELS, mx.shape[0])):
                         v = float(mx[c]) / FULL
                         if v > peak[c]: peak[c] = v
-                _write_audio(shm, buf, ci); ci += 1
+                _emit_audio(aw, arr)
             now = time.time()
             if now - last_vu >= 0.08:     # publie ~12 Hz, puis décroissance (peak hold)
                 with metrics_lock:
@@ -1147,7 +1161,7 @@ def _audio_feeder_legacy():
                 time.sleep(0.002)
         else:
             acc = bytearray()
-            _write_audio(shm, SILENCE, ci); ci += 1
+            _emit_audio(aw, None)
             now = time.time()
             if now - last_vu >= 0.2:
                 with metrics_lock: metrics["levels"] = [0.0] * A_CHANNELS
@@ -1160,9 +1174,10 @@ def anc_feeder():
     """Produit deux shm ANC cadencés à FPS : anc_0 = TC clip (TC embarqué + position, sinon
     free-run 0) ; anc_1 = TC Antenne playlist (ascendant : frames jouées ; décompte : restant
     jusqu'à la fin de playlist ou la prochaine pause). Suit la position (PTS) du moteur."""
-    f0, shm0 = _open_out("/dev/shm/" + ANC0_SHM, ANC_TOTAL)
-    f1, shm1 = _open_out("/dev/shm/" + ANC1_SHM, ANC_TOTAL)
-    idx = 1
+    w0 = bobimxl.Writer(inst, ANC0_SHM, 0, 0, index_mode="free",
+                        flow_def=bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
+    w1 = bobimxl.Writer(inst, ANC1_SHM, 0, 0, index_mode="free",
+                        flow_def=bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
     interval = 1.0 / FPS
     nxt = time.time()
     while True:
@@ -1179,12 +1194,11 @@ def anc_feeder():
             down_s = _antenna_down_seconds_locked(pos) if mode == "down" else 0.0
         # anc_0 : TC clip
         h, m, s, fr = _frames_to_tc(base + int(round(pos * FPS)))
-        _write_anc(shm0, _atc_slot(h, m, s, fr), idx)
+        _write_anc(w0, _atc_slot(h, m, s, fr))
         # anc_1 : TC Antenne
         ant_frames = ant_up if mode == "up" else int(round(down_s * FPS))
         h, m, s, fr = _frames_to_tc(ant_frames)
-        _write_anc(shm1, _atc_slot(h, m, s, fr), idx)
-        idx += 1
+        _write_anc(w1, _atc_slot(h, m, s, fr))
         nxt += interval
         d = nxt - time.time()
         if d < -interval:

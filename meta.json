@@ -1,7 +1,10 @@
 {
-  "version": "0.10.0",
-  "date": "2026-06-21",
+  "version": "0.11.0",
+  "date": "2026-06-22",
   "changes": {
+    "Bascule audio + ANC MXL (0.11.0)": [
+      "Migration MXL Phase 3 : sortie audio = flux MXL samples float32 (bobimxl.AudioWriter, index tai en genlock) ; sorties ANC (TC clip/antenne) = grains DATA MXL (video/smpte291) au lieu des rings shm. REBUILD IMAGE REQUIS."
+    ],
     "Nouveautés (0.10.0)": [
       "Migration MXL (Phase 1) : sortie VIDÉO via bobimxl.Writer (planar ; genlock = index TAI, libre sinon) — les deux feeders (genlock + legacy) migrés, pont GStreamer appsink → Writer. AUDIO + ANC (timecode) inchangés (legacy mmap, différés Phase 2 : binding audio float32 + flux DATA pour l'ANC). Requiert bobi-media >= 0.2."
     ],
