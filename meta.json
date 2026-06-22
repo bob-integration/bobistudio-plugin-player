@@ -1,7 +1,10 @@
 {
-  "version": "0.11.0",
+  "version": "0.11.1",
   "date": "2026-06-22",
   "changes": {
+    "Ménage (0.11.1)": [
+      "Ménage : retrait du helper shm/mmap legacy `_open_out` (sans appelant) + import mmap inutile. Aucun changement de comportement."
+    ],
     "Bascule audio + ANC MXL (0.11.0)": [
       "Migration MXL Phase 3 : sortie audio = flux MXL samples float32 (bobimxl.AudioWriter, index tai en genlock) ; sorties ANC (TC clip/antenne) = grains DATA MXL (video/smpte291) au lieu des rings shm. REBUILD IMAGE REQUIS."
     ],

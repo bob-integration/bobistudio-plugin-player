@@ -18,9 +18,9 @@
 # hostname, plugin_version (accolades simples). TOUTE autre accolade littérale DOIT être
 # doublée, sinon str.format l'interprète comme un champ.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, mmap, struct, time, json, signal, threading, subprocess, collections
+import os, struct, time, json, signal, threading, subprocess, collections
 import numpy as np
-import bobimxl   # migration MXL Phase 1 : sortie VIDÉO via Writer (audio + ANC = legacy, Phase 2)
+import bobimxl   # migration MXL : vidéo (Writer) + audio (AudioWriter) + ANC (data Writer) — Phases 1/3
 
 try:
     import numpy as _np
@@ -316,12 +316,6 @@ def _to_uri(path):
 
 
 # ─── shm producers ───────────────────────────────────────────────────────────
-def _open_out(path, size):
-    with open(path, "wb") as f:
-        f.write(b"\x00" * size)
-    f = open(path, "r+b")
-    return f, mmap.mmap(f.fileno(), size)
-
 def _write_video(w, frame_bytes, idx, ts=None):
     """Écrit une trame dans le flux vidéo MXL (Writer). Index = TAI (genlock) ou compteur libre
     selon le mode du Writer ; le genlock vient de la CADENCE du feeder (écriture sur la grille)."""
