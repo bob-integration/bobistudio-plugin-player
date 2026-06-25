@@ -1,7 +1,10 @@
 {
-  "version": "0.11.1",
-  "date": "2026-06-22",
+  "version": "0.12.0",
+  "date": "2026-06-25",
   "changes": {
+    "Entrelacé NATIF « 1 grain = 1 champ » — sortie entrelacée optionnelle (0.12.0)": [
+      "Le player peut DÉCLARER une sortie entrelacée (config `scan` = interlaced_tff|interlaced_bff) : GStreamer décode en interlace-mode=interleaved (trames TISSÉES, JAMAIS désentrelacées) à la cadence TRAME, puis chaque trame est éclatée en 2 CHAMPS (top=lignes paires, bottom=impaires en tff ; inversé en bff) écrits en grains-champs aux index CHAMP (2·trame, 2·trame+1) via un Writer déclaré entrelacé. Genlock : base champ = index TAI de trame (kf) → champs alignés sur la grille champ PTP. Progressif (défaut) inchangé. ⚠ À valider au banc sur un média entrelacé (pas de test offline possible)."
+    ],
     "Ménage (0.11.1)": [
       "Ménage : retrait du helper shm/mmap legacy `_open_out` (sans appelant) + import mmap inutile. Aucun changement de comportement."
     ],

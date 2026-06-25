@@ -93,6 +93,30 @@ UV_SIZE       = UV_W * UV_H * _BPS
 V_FRAME_SIZE  = Y_SIZE + 2 * UV_SIZE
 V_TOTAL_SIZE  = V_HEADER_SIZE + V_RING_SIZE * V_FRAME_SIZE
 
+# ENTRELACÉ NATIF (modèle SDK MXL) : un GRAIN = 1 CHAMP. Le player décode des TRAMES (GStreamer en
+# interlace-mode=interleaved → champs tissés, JAMAIS désentrelacés) puis éclate chaque trame en 2
+# CHAMPS (top=lignes paires, bottom=impaires en tff ; inversé en bff) écrits en grains-champs aux
+# index CHAMP (2·trame, 2·trame+1) via un Writer DÉCLARÉ entrelacé → la chaîne reste champ-natif.
+# Le balayage de sortie suit la config `scan` (progressif par défaut, inchangé).
+SCAN = str(CONFIG.get("scan") or "progressive")
+INTERLACED  = SCAN.startswith("interlaced")
+FIELD_ORDER = "bff" if SCAN == "interlaced_bff" else "tff"
+_PLANES = [(Y_SIZE, WIDTH * _BPS), (UV_SIZE, UV_W * _BPS), (UV_SIZE, UV_W * _BPS)]
+
+def _split_fields(full_b):
+    """TRAME planar pleine → (champ_1er, champ_2nd). tff → 1er champ = lignes paires ; bff = impaires."""
+    bff = FIELD_ORDER == "bff"
+    a = bytearray(); b = bytearray(); off = 0
+    for (psz, rb) in _PLANES:
+        pl = np.frombuffer(full_b, dtype=np.uint8, count=psz, offset=off).reshape(-1, rb)
+        ev = pl[0::2]; od = pl[1::2]
+        if bff:
+            a += od.tobytes(); b += ev.tobytes()
+        else:
+            a += ev.tobytes(); b += od.tobytes()
+        off += psz
+    return bytes(a), bytes(b)
+
 A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
 A_HEADER_SIZE = 64
@@ -316,13 +340,22 @@ def _to_uri(path):
 
 
 # ─── shm producers ───────────────────────────────────────────────────────────
-def _write_video(w, frame_bytes, idx, ts=None):
-    """Écrit une trame dans le flux vidéo MXL (Writer). Index = TAI (genlock) ou compteur libre
-    selon le mode du Writer ; le genlock vient de la CADENCE du feeder (écriture sur la grille)."""
+def _write_video(w, frame_bytes, fbase, ts=None):
+    """Écrit une trame dans le flux vidéo MXL (Writer). Progressif : 1 grain = 1 trame (index TAI en
+    genlock ou compteur libre). ENTRELACÉ : la trame est éclatée en 2 grains-champs écrits aux index
+    CHAMP explicites (2·fbase, 2·fbase+1) — `fbase` = index de TRAME sur la grille (genlock : kf TAI ;
+    libre : compteur) → champs alignés sur la grille champ, parité correcte (pair = 1er champ)."""
     try:
-        _i, gi, vw = w.open_grain()
-        vw[:len(frame_bytes)] = np.frombuffer(frame_bytes, dtype=np.uint8)
-        w.commit(gi)
+        if INTERLACED:
+            f0, f1 = _split_fields(frame_bytes)
+            for fi, fb in ((2 * fbase, f0), (2 * fbase + 1, f1)):
+                _i, gi, vw = w.open_grain(index=fi)
+                n = min(len(fb), len(vw)); vw[:n] = np.frombuffer(fb, dtype=np.uint8, count=n)
+                w.commit(gi)
+        else:
+            _i, gi, vw = w.open_grain()
+            vw[:len(frame_bytes)] = np.frombuffer(frame_bytes, dtype=np.uint8)
+            w.commit(gi)
     except Exception:
         pass
 
@@ -572,8 +605,11 @@ def _build_pipeline(uri):
     (S24BE 8ch), tous deux sync=true (cadencés par l'horloge → calage A/V déterministe).
     Le scaling/cadence vidéo et le rééchantillonnage audio sont gérés par GStreamer.
     scaletempo préserve la hauteur tonale lors des changements de vitesse (seek rate)."""
-    vcaps = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1"
-             % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN))
+    # ENTRELACÉ : on demande des trames TISSÉES (interlace-mode=interleaved) à la cadence TRAME →
+    # GStreamer NE désentrelace PAS ; le player éclate ensuite chaque trame en 2 grains-champs.
+    vcaps = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1%s"
+             % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN,
+                ",interlace-mode=interleaved" if INTERLACED else ""))
     acaps = ("audio/x-raw,format=S24BE,channels=%d,rate=%d,layout=interleaved"
              % (A_CHANNELS, A_SAMPLE_RATE))
     # appsink sync=false : décodage EN AVANCE (bufferisé). La cadence de SORTIE n'est plus possédée
@@ -850,7 +886,7 @@ def video_feeder():
     if not GENLOCK:
         return _video_feeder_legacy()
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
-                         index_mode="tai")   # genlock : index TAI sur la grille
+                         index_mode="tai", interlace=SCAN)   # genlock : index TAI sur la grille
     idx = 1
     last_frame = EMPTY_FRAME
     vq = collections.deque()                 # (pts_s, bytes) trames décodées en avance
@@ -868,7 +904,7 @@ def video_feeder():
             except Exception: pass
             time.sleep(1)
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
-                                 FPS_NUM, FPS_DEN, index_mode="tai")
+                                 FPS_NUM, FPS_DEN, index_mode="tai", interlace=SCAN)
             kf = _grid_k(_grid_now_ns()) + 2
         G = _grid_ns(kf)
         _grid_sleep_until(G)
@@ -926,7 +962,7 @@ def video_feeder():
             g0 = None; pending_m0 = cur_pos; _clk_off()
             with metrics_lock: eof = metrics["eof"]
             frame = EMPTY_FRAME if (ea == "black" and (eof or last_frame is EMPTY_FRAME)) else last_frame
-        _write_video(shm, frame, idx, ts=G); idx += 1
+        _write_video(shm, frame, kf, ts=G); idx += 1   # entrelacé : base champ = index TAI de trame
         # métriques (fenêtre ~1 s sur la grille)
         gap = G - last_w; last_w = G
         if gap > win_max_gap: win_max_gap = gap
@@ -949,7 +985,7 @@ def video_feeder():
 
 def _video_feeder_legacy():
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
-                         index_mode="free")   # cadence libre
+                         index_mode="free", interlace=SCAN)   # cadence libre
     idx = 1
     win_cnt = 0                 # fps sur fenêtre glissante (~1s)
     win_start = time.time()
@@ -964,7 +1000,7 @@ def _video_feeder_legacy():
             except Exception: pass
             time.sleep(1)
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
-                                 FPS_NUM, FPS_DEN, index_mode="free")
+                                 FPS_NUM, FPS_DEN, index_mode="free", interlace=SCAN)
         if engine["gen"] != cur_gen:          # (re)spawn détecté
             cur_gen = engine["gen"]
         with state_lock:
@@ -1265,7 +1301,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "antenna_tc": s["antenna_tc"],
                 "levels": m.get("levels", [0.0]*A_CHANNELS),
                 "source": m.get("source"),
-                "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS}},
+                "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
                 "media_root": MEDIA_ROOT, "plugin_version": PLUGIN_VERSION}})
