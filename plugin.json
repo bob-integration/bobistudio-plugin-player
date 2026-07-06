@@ -102,5 +102,121 @@
       "/savelist",
       "/loadlist"
     ]
-  }
+  },
+  "actions": [
+    {
+      "id": "play",
+      "label": "Lecture",
+      "endpoint": "/play",
+      "params": []
+    },
+    {
+      "id": "pause",
+      "label": "Pause",
+      "endpoint": "/pause",
+      "params": []
+    },
+    {
+      "id": "file",
+      "label": "Charger un fichier",
+      "endpoint": "/file",
+      "params": [
+        {
+          "key": "file",
+          "label": "Fichier",
+          "type": "text",
+          "options_endpoint": "/files",
+          "options_path": "files",
+          "option_value": "path"
+        }
+      ]
+    },
+    {
+      "id": "loadlist",
+      "label": "Charger une playlist",
+      "endpoint": "/loadlist",
+      "params": [
+        {
+          "key": "name",
+          "label": "Playlist",
+          "type": "text",
+          "options_endpoint": "/lists",
+          "options_path": "lists"
+        }
+      ]
+    },
+    {
+      "id": "plgoto",
+      "label": "Playlist : aller au clip",
+      "endpoint": "/plgoto",
+      "params": [
+        {
+          "key": "index",
+          "label": "N° de clip (1er = 0)",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "key": "play",
+          "label": "Lecture immédiate",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "plnext",
+      "label": "Playlist : suivant",
+      "endpoint": "/plnext",
+      "params": []
+    },
+    {
+      "id": "plprev",
+      "label": "Playlist : précédent",
+      "endpoint": "/plprev",
+      "params": []
+    },
+    {
+      "id": "loop",
+      "label": "Boucle",
+      "endpoint": "/loop",
+      "params": [
+        {
+          "key": "loop",
+          "label": "Activée",
+          "type": "bool",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "speed",
+      "label": "Vitesse de lecture",
+      "endpoint": "/speed",
+      "params": [
+        {
+          "key": "speed",
+          "label": "Vitesse (1 = normale)",
+          "type": "number",
+          "default": 1
+        }
+      ]
+    }
+  ],
+  "state": [
+    {
+      "id": "paused",
+      "label": "En pause",
+      "endpoint": "/state",
+      "path": "paused",
+      "type": "bool"
+    },
+    {
+      "id": "file",
+      "label": "Fichier courant",
+      "endpoint": "/state",
+      "path": "file",
+      "type": "text"
+    }
+  ]
 }
