@@ -108,13 +108,15 @@
       "id": "play",
       "label": "Lecture",
       "endpoint": "/play",
-      "params": []
+      "params": [],
+      "feedback": {"state": "paused", "value": false}
     },
     {
       "id": "pause",
       "label": "Pause",
       "endpoint": "/pause",
-      "params": []
+      "params": [],
+      "feedback": {"state": "paused", "value": true}
     },
     {
       "id": "file",
