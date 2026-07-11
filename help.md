@@ -31,6 +31,19 @@ Dans **Médias → Stockage** : cocher un ou plusieurs fichiers vidéo, puis cli
 
 8 canaux, VU-mètres par canal, mute/solo/gain par canal à chaud.
 
+## Sortie
+
+- **Genlock** (activé par défaut) : la sortie est calée sur la grille PTP — plusieurs players démarrés indépendamment restent en phase avec le reste de la chaîne. Un décalage de phase est réglable (`genlock_phase_ms`).
+- **Sortie entrelacée native** (optionnelle, réglage `scan`) : le player peut produire un flux entrelacé (1080i…) sans désentrelacement — les fichiers sont lus tels quels et émis champ par champ.
+- **Fin de clip** : gel sur la dernière image ou boucle, selon la configuration.
+
+## Mode tranche (latence réduite)
+
+La sortie vidéo peut être publiée **bande par bande** au lieu d'attendre l'image complète (mode tranche MXL) : l'aval en mode tranche (multiview, sortie 2110…) démarre son traitement dès la première bande.
+
+- **Opt-in** : paramètre `slice_mode` au déploiement (désactivé par défaut — comportement inchangé).
+- Sortie progressive uniquement ; en entrelacé, le chemin classique s'applique.
+
 ## Notes
 
 - Les durées des clips sont sondées par ffprobe à la mise en playlist
