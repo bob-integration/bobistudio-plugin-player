@@ -1,7 +1,10 @@
 {
-  "version": "0.12.0",
-  "date": "2026-06-25",
+  "version": "0.13.0",
+  "date": "2026-07-11",
   "changes": {
+    "Mode tranche MXL (0.13.0)": [
+      "MODE TRANCHE (slice_mode, chantier latence sous-trame) : la sortie vidéo est émise PAR BANDES avec commit progressif (validSlices=1..N, pattern delay _emit_frame_sliced) via l'unique point d'émission _write_video → TOUS les chemins (lecture, pause/gel, noir, boucle, legacy) committent le grain complet à la fin (try/finally). Éligibilité : progressif + hauteur divisible (slice_lines=36) ; entrelacé/psf → repli whole-frame. Le contrat genlock/index et le pacing NE CHANGENT PAS. Défaut OFF = octet-identique."
+    ],
     "Entrelacé NATIF « 1 grain = 1 champ » — sortie entrelacée optionnelle (0.12.0)": [
       "Le player peut DÉCLARER une sortie entrelacée (config `scan` = interlaced_tff|interlaced_bff) : GStreamer décode en interlace-mode=interleaved (trames TISSÉES, JAMAIS désentrelacées) à la cadence TRAME, puis chaque trame est éclatée en 2 CHAMPS (top=lignes paires, bottom=impaires en tff ; inversé en bff) écrits en grains-champs aux index CHAMP (2·trame, 2·trame+1) via un Writer déclaré entrelacé. Genlock : base champ = index TAI de trame (kf) → champs alignés sur la grille champ PTP. Progressif (défaut) inchangé. ⚠ À valider au banc sur un média entrelacé (pas de test offline possible)."
     ],

@@ -154,6 +154,73 @@ def _as_bool(v, default=False):
         return v.strip().lower() in ("1", "true", "yes", "on")
     return bool(v)
 
+# ── MODE TRANCHE (chantier latence sous-trame, cf. patch mxl-planar-slices) ─────────────────
+# slice_mode=true → la trame de sortie (déjà COMPLÈTE : décodée par GStreamer, ou image de
+# pause/gel/noir) est émise PAR BANDES avec commit progressif (validSlices=1..N, pattern delay
+# _emit_frame_sliced) → l'aval slice-aware démarre sur la 1ʳᵉ bande au lieu d'attendre la
+# trame. TOUS les chemins d'émission (lecture, pause/gel, noir, boucle, legacy) passent par
+# _write_video → un seul point à trancher, commit FINAL garanti (try/finally). Le contrat
+# genlock/index et le pacing NE CHANGENT PAS (seul le commit du grain est progressif).
+# Éligibilité : sortie PROGRESSIVE + hauteur divisible (algo delay _out_slice_h) ;
+# entrelacé/psf → repli whole-frame. slice_mode absent/False → octet-identique.
+SLICE_MODE  = _as_bool(CONFIG.get("slice_mode"), default=False)
+SLICE_LINES = max(1, int(CONFIG.get("slice_lines") or 36))
+_SLICE_TARGET = max(1, 1080 // SLICE_LINES)
+
+def _out_slice_h(oh, ch=1):
+    """MODE TRANCHE — slice_height de la sortie (même algo que delay/pyramide) : le plus petit
+    diviseur sh de oh avec sh ≥ max(1, oh // _SLICE_TARGET), MULTIPLE de ch (lignes chroma
+    entières par bande). Aucun diviseur raisonnable (sh > oh//2) → 0 = inéligible."""
+    lo = max(1, oh // _SLICE_TARGET)
+    for sh in range(lo, oh // 2 + 1):
+        if oh % sh == 0 and sh % ch == 0:
+            return sh
+    return 0
+
+V_SLICE_H = _out_slice_h(HEIGHT, _CH) if (SLICE_MODE and not INTERLACED) else 0
+_V_TOTAL_SLICES = (HEIGHT // V_SLICE_H) if V_SLICE_H else 1
+# kwargs Writer : le flowDef porte slice_height quand éligible, sinon inchangé (historique).
+_SLICE_KW = {{"slice_height": V_SLICE_H}} if V_SLICE_H else {{}}
+_Y_ROW  = WIDTH * _BPS
+_UV_ROW = UV_W * _BPS
+if SLICE_MODE:
+    print("slice_mode %s : sortie %s %s" % ("actif" if V_SLICE_H else "INÉLIGIBLE", HOSTNAME,
+          ("tranchée par %d lignes (%d tranches)" % (V_SLICE_H, _V_TOTAL_SLICES)) if V_SLICE_H
+          else "(%s) → chemin historique"
+          % ("entrelacé" if INTERLACED else "hauteur %d sans diviseur" % HEIGHT)))
+
+def _copy_band(dst, src, a, b):
+    """MODE TRANCHE — copie IDENTITÉ des lignes image [a, b) sur les 3 plans (Y|Cb|Cr) du
+    payload planar, en OCTETS plats. `b` est toujours un multiple de V_SLICE_H (lui-même
+    multiple de _CH) → lignes chroma entières. Renvoie b."""
+    if b <= a:
+        return a
+    dst[a * _Y_ROW:b * _Y_ROW] = src[a * _Y_ROW:b * _Y_ROW]
+    ca = a // _CH; cb = b // _CH
+    if cb > ca:
+        o1 = Y_SIZE; o2 = Y_SIZE + UV_SIZE
+        dst[o1 + ca * _UV_ROW:o1 + cb * _UV_ROW] = src[o1 + ca * _UV_ROW:o1 + cb * _UV_ROW]
+        dst[o2 + ca * _UV_ROW:o2 + cb * _UV_ROW] = src[o2 + ca * _UV_ROW:o2 + cb * _UV_ROW]
+    return b
+
+def _emit_grain_sliced(w, gi, vw, data):
+    """MODE TRANCHE — émet une trame déjà COMPLÈTE dans un grain OUVERT, par bandes + commit
+    progressif (validSlices=1..N, quasi gratuit). Commit FINAL garanti par le finally (un
+    grain laissé partiel ne serait jamais lisible) — y compris sur les chemins pause/gel/noir."""
+    try:
+        src = np.frombuffer(data, dtype=np.uint8)
+        if src.size < V_FRAME_SIZE:
+            n = min(src.size, len(vw))
+            vw[:n] = src[:n]           # frame courte (défensif) : copie pleine, pas de bandes
+            return
+        a = 0
+        for k in range(1, _V_TOTAL_SLICES + 1):
+            a = _copy_band(vw, src, a, min(HEIGHT, k * V_SLICE_H))
+            if k < _V_TOTAL_SLICES:
+                w.commit(gi, valid_slices=k)   # réveille l'aval à chaque bande
+    finally:
+        w.commit(gi, valid_slices=None)
+
 def _pl_item(x):
     """Normalise une entrée de playlist en objet enrichi. Accepte un chemin (str, rétrocompat)
     ou un dict {{file, in, out, loop, pause}}."""
@@ -207,6 +274,7 @@ metrics = {{"fps": 0.0, "frame_index": 0, "playing": False,
             "video_max_gap_ms": 0.0, "source": None, "format_warning": "",
             "duration": 0.0, "position": 0.0, "eof": False,
             "levels": [0.0]*A_CHANNELS,
+            "slice_mode": bool(V_SLICE_H),
             "plugin_version": PLUGIN_VERSION}}
 
 # durée probée, mémorisée par chemin résolu (évite de reprober à chaque restart).
@@ -352,6 +420,11 @@ def _write_video(w, frame_bytes, fbase, ts=None):
                 _i, gi, vw = w.open_grain(index=fi)
                 n = min(len(fb), len(vw)); vw[:n] = np.frombuffer(fb, dtype=np.uint8, count=n)
                 w.commit(gi)
+        elif V_SLICE_H:
+            # MODE TRANCHE : émission par bandes de la trame déjà complète (commit progressif).
+            # Même open_grain (index/TAI inchangé), même pacing — seul le commit change.
+            _i, gi, vw = w.open_grain()
+            _emit_grain_sliced(w, gi, vw, frame_bytes)
         else:
             _i, gi, vw = w.open_grain()
             vw[:len(frame_bytes)] = np.frombuffer(frame_bytes, dtype=np.uint8)
@@ -886,7 +959,8 @@ def video_feeder():
     if not GENLOCK:
         return _video_feeder_legacy()
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
-                         index_mode="tai", interlace=SCAN)   # genlock : index TAI sur la grille
+                         index_mode="tai", interlace=SCAN,   # genlock : index TAI sur la grille
+                         **_SLICE_KW)
     idx = 1
     last_frame = EMPTY_FRAME
     vq = collections.deque()                 # (pts_s, bytes) trames décodées en avance
@@ -904,7 +978,8 @@ def video_feeder():
             except Exception: pass
             time.sleep(1)
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
-                                 FPS_NUM, FPS_DEN, index_mode="tai", interlace=SCAN)
+                                 FPS_NUM, FPS_DEN, index_mode="tai", interlace=SCAN,
+                                 **_SLICE_KW)
             kf = _grid_k(_grid_now_ns()) + 2
         G = _grid_ns(kf)
         _grid_sleep_until(G)
@@ -985,7 +1060,8 @@ def video_feeder():
 
 def _video_feeder_legacy():
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
-                         index_mode="free", interlace=SCAN)   # cadence libre
+                         index_mode="free", interlace=SCAN,   # cadence libre
+                         **_SLICE_KW)
     idx = 1
     win_cnt = 0                 # fps sur fenêtre glissante (~1s)
     win_start = time.time()
@@ -1000,7 +1076,8 @@ def _video_feeder_legacy():
             except Exception: pass
             time.sleep(1)
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
-                                 FPS_NUM, FPS_DEN, index_mode="free", interlace=SCAN)
+                                 FPS_NUM, FPS_DEN, index_mode="free", interlace=SCAN,
+                                 **_SLICE_KW)
         if engine["gen"] != cur_gen:          # (re)spawn détecté
             cur_gen = engine["gen"]
         with state_lock:
