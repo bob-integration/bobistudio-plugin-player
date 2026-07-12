@@ -1,7 +1,10 @@
 {
-  "version": "0.13.0",
-  "date": "2026-07-11",
+  "version": "0.13.1",
+  "date": "2026-07-12",
   "changes": {
+    "Réglages mode tranche (0.13.1)": [
+      "Exposition des réglages du mode tranche dans le panneau ⚙ Réglages et la palette (config_schema, scope system) : slice_mode, slice_lines. Schéma/UI seulement — aucun changement de comportement du script."
+    ],
     "Mode tranche MXL (0.13.0)": [
       "MODE TRANCHE (slice_mode, chantier latence sous-trame) : la sortie vidéo est émise PAR BANDES avec commit progressif (validSlices=1..N, pattern delay _emit_frame_sliced) via l'unique point d'émission _write_video → TOUS les chemins (lecture, pause/gel, noir, boucle, legacy) committent le grain complet à la fin (try/finally). Éligibilité : progressif + hauteur divisible (slice_lines=36) ; entrelacé/psf → repli whole-frame. Le contrat genlock/index et le pacing NE CHANGENT PAS. Défaut OFF = octet-identique."
     ],
