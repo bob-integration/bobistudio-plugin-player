@@ -1,7 +1,10 @@
 {
-  "version": "0.13.2",
+  "version": "0.14.0",
   "date": "2026-07-12",
   "changes": {
+    "ANC RFC 8331 (0.14.0)": [
+      "Les deux flux de timecode ANC (TC clip / TC antenne) sont émis en RFC 8331 (interopérable) au lieu du format maison ; le flowDef l'annonce (bobi_anc_format). Encodage ATC via bobimxl.anc_atc_encode/anc_pack_rfc8331."
+    ],
     "Masquage UI mode tranche (0.13.2)": [
       "Clés du mode tranche (slice_mode, slice_lines) marquées hidden:true dans le config_schema : plus rendues dans la palette ni le panneau ⚙ — pilotage par le réglage global Réglages → Vidéo « Mode tranche » (slice_mode_global). Les clés restent dans le schéma : coercion, déploiement et API inchangés."
     ],

@@ -471,29 +471,21 @@ def _tc_str_to_frames(tc):
     return (h * 3600 + mi * 60 + s) * FPS + f
 
 def _atc_slot(h, m, s, fr, df=0):
-    """Construit un slot ANC portant un paquet ATC (DID 0x60 SDID 0x60). Miroir EXACT de
-    decode_atc()/data_rx_thread() de mtl_rx.c : 8 octets BCD → 16 UDW (low/high nibble), 1 meta."""
-    b = [0] * 8
-    b[0] = (fr % 10) | (((fr // 10) & 0x03) << 4) | ((1 if df else 0) << 6)   # frames + DF
-    b[2] = (s % 10) | (((s // 10) & 0x07) << 4)                               # seconds
-    b[4] = (m % 10) | (((m // 10) & 0x07) << 4)                               # minutes
-    b[6] = (h % 10) | (((h // 10) & 0x03) << 4)                               # hours
-    udw = bytearray(16)
-    for i in range(8):
-        udw[2 * i]     = b[i] & 0x0f
-        udw[2 * i + 1] = (b[i] >> 4) & 0x0f
-    # anc_meta_rec : did, sdid, line, hori, udw_size, udw_offset, c, s (8×u16 LE)
-    meta = struct.pack("<8H", 0x60, 0x60, 9, 0, 16, 0, 0, 0)
-    head = struct.pack("<II", 1, 16)   # meta_num=1, udw_fill=16
-    return head + meta + bytes(udw)
+    """Construit le grain ANC portant un paquet ATC (DID 0x60 SDID 0x60), au format NORMATIF
+    RFC 8331 (interopérable — cf. MXL_INTEROP.md ; l'ancien format maison provoquait une perte
+    silencieuse chez un tiers). Le flowDef annonce `bobi_anc_format: rfc8331` → les
+    consommateurs (multiview/recorder) aiguillent seuls via bobimxl.anc_unpack."""
+    udw = bobimxl.anc_atc_encode(h, m, s, fr, drop_frame=bool(df))
+    return bobimxl.anc_pack_rfc8331([{{"did": 0x60, "sdid": 0x60, "line": 9, "hori": 0xFFF,
+                                      "udw": udw}}])
 
 def _write_anc(w, slot_bytes):
-    """Écrit un grain ANC (data MXL, video/smpte291) : payload = sérialisation meta+udw (cf.
-    _atc_slot), format IDENTIQUE à mtl_rx.c → lisible par multiview/recorder. Migration MXL Phase 3."""
+    """Écrit un grain ANC (data MXL, video/smpte291) — payload RFC 8331 (cf. _atc_slot)."""
     try:
         _i, gi, dv = w.open_grain()
-        n = min(len(slot_bytes), dv.size)
-        dv[:n] = np.frombuffer(slot_bytes, dtype=np.uint8)[:n]
+        src = np.asarray(slot_bytes, dtype=np.uint8)
+        n = min(src.size, dv.size)
+        dv[:n] = src[:n]
         w.commit(gi)
     except Exception:
         pass
