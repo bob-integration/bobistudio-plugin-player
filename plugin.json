@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8ch). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -100,7 +100,33 @@
       "/thumb",
       "/lists",
       "/savelist",
-      "/loadlist"
+      "/loadlist",
+      "/pl_entries"
+    ],
+    "read_endpoints": [
+      "/state",
+      "/files",
+      "/lists",
+      "/thumb",
+      "/pl_entries"
+    ]
+  },
+  "param_tree": {
+    "global_groups": [
+      {
+        "label": "Lecture",
+        "endpoint": "/speed",
+        "fields": {
+          "speed": {
+            "label": "Vitesse (1 = normale)",
+            "type": "scale",
+            "min": 0.25,
+            "max": 4.0,
+            "default": 1.0,
+            "path": "speed"
+          }
+        }
+      }
     ]
   },
   "actions": [
@@ -160,9 +186,10 @@
       "params": [
         {
           "key": "index",
-          "label": "N° de clip (1er = 0)",
+          "label": "Clip",
           "type": "number",
-          "default": 0
+          "default": 0,
+          "options_endpoint": "/pl_entries"
         },
         {
           "key": "play",

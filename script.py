@@ -1349,6 +1349,13 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/pl_entries":
+            # Entrées de la playlist courante pour le sélecteur d'action « aller à l'entrée N ».
+            with state_lock: pl = list(state["playlist"])
+            items = [{{"value": i,
+                       "label": (os.path.basename(it.get("file") or "") or ("Entrée %d" % (i + 1)))}}
+                     for i, it in enumerate(pl)]
+            return self._reply(200, {{"items": items}})
         if path == "/state":
             with state_lock: s = dict(state)
             with metrics_lock: m = dict(metrics)

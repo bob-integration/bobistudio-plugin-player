@@ -1,7 +1,10 @@
 {
-  "version": "0.14.0",
-  "date": "2026-07-12",
+  "version": "0.15.0",
+  "date": "2026-07-16",
   "changes": {
+    "Sélecteur de clip dans les macros (0.15.0)": [
+      "Nouvel endpoint GET /pl_entries (entrées de la playlist courante, libellées par nom de fichier) → l'action macro « Playlist : aller au clip » propose désormais un MENU des clips au lieu d'un numéro à taper. read_endpoints expose /pl_entries. REDÉPLOIEMENT requis (nouvel endpoint dans le conteneur)."
+    ],
     "ANC RFC 8331 (0.14.0)": [
       "Les deux flux de timecode ANC (TC clip / TC antenne) sont émis en RFC 8331 (interopérable) au lieu du format maison ; le flowDef l'annonce (bobi_anc_format). Encodage ATC via bobimxl.anc_atc_encode/anc_pack_rfc8331."
     ],
