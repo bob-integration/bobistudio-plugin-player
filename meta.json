@@ -1,7 +1,11 @@
 {
-  "version": "0.15.0",
-  "date": "2026-07-16",
+  "version": "0.16.0",
+  "date": "2026-07-26",
   "changes": {
+    "Niveau de log par plugin — silencieux par défaut (0.16.0)": [
+      "Nouveau réglage `log_level` (détaillé / événements / anomalies / erreurs, défaut « Événements »). Les impressions du script sont désormais classées ÉVÉNEMENT (démarrage, câblage d’une entrée, changement de format, reconnexion, repli) vs ANOMALIE (`warning`/`error`) : au niveau par défaut le journal raconte l’histoire du conteneur sans bavardage. Aucune métrique périodique n’est journalisée (le fps est publié sur :8080).",
+      "Pas encore d’endpoint /log_level sur ce plugin : le niveau est appliqué au (re)déploiement. Pilotable par macro via l’étape « config » (config_schema)."
+    ],
     "Sélecteur de clip dans les macros (0.15.0)": [
       "Nouvel endpoint GET /pl_entries (entrées de la playlist courante, libellées par nom de fichier) → l'action macro « Playlist : aller au clip » propose désormais un MENU des clips au lieu d'un numéro à taper. read_endpoints expose /pl_entries. REDÉPLOIEMENT requis (nouvel endpoint dans le conteneur)."
     ],
