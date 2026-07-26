@@ -1425,7 +1425,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
-                "media_root": MEDIA_ROOT, "plugin_version": PLUGIN_VERSION}})
+                "media_root": MEDIA_ROOT,
+                "log_level": LOG_LEVEL,   # lisible en condition de macro
+                "plugin_version": PLUGIN_VERSION}})
         elif path == "/files":
             self._reply(200, {{"files": _list_files(), "media_root": MEDIA_ROOT}})
         elif path == "/lists":
@@ -1625,6 +1627,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                     au["gain"] = [max(0.0, min(4.0, float(x))) for x in
                                   (list(body["gain"]) + [1.0]*A_CHANNELS)[:A_CHANNELS]]
             self._reply(200, {{"ok": True, "audio": state["audio"]}})
+        elif path == "/log_level":
+            # Verbosité À CHAUD (pas de redéploiement) : instruction d'incident. Le niveau
+            # PERSISTANT reste le champ `log_level` du config_schema ; celui-ci est volatil.
+            ok = set_log_level(body.get("level") or body.get("log_level"))
+            self._reply(200 if ok else 400, {{"ok": ok, "log_level": LOG_LEVEL}})
         else:
             self._reply(404, {{"error": "not found"}})
     def log_message(self, *a): pass
