@@ -484,8 +484,7 @@ A_FULL32 = float(2 ** 23)                                  # pleine échelle 24 
 SILENCE_ARR = (_np.zeros((A_SPMS, A_CHANNELS), dtype=_np.float32) if _np is not None else None)
 
 def _open_audio_writer():
-    return bobimxl.AudioWriter(inst, AUDIO_SHM, channels=A_CHANNELS, sample_rate=A_SAMPLE_RATE,
-                               index_mode=("tai" if GENLOCK else "free"))
+    return bobimxl.AudioWriter(inst, AUDIO_SHM, channels=A_CHANNELS, sample_rate=A_SAMPLE_RATE)
 
 def _emit_audio(aw, arr_i32):
     """Écrit un bloc audio dans le flux MXL. `arr_i32` = int32 (n,8) déjà gainé, ou None = silence."""
@@ -996,7 +995,7 @@ def video_feeder():
     if not GENLOCK:
         return _video_feeder_legacy()
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
-                         index_mode="tai", interlace=SCAN,   # genlock : index TAI sur la grille
+                         interlace=SCAN,   # genlock : index TAI sur la grille
                          **_SLICE_KW)
     idx = 1
     last_frame = EMPTY_FRAME
@@ -1015,7 +1014,7 @@ def video_feeder():
             except Exception: pass
             time.sleep(1)
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
-                                 FPS_NUM, FPS_DEN, index_mode="tai", interlace=SCAN,
+                                 FPS_NUM, FPS_DEN, interlace=SCAN,
                                  **_SLICE_KW)
             kf = _grid_k(_grid_now_ns()) + 2
         G = _grid_ns(kf)
@@ -1097,7 +1096,7 @@ def video_feeder():
 
 def _video_feeder_legacy():
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
-                         index_mode="free", interlace=SCAN,   # cadence libre
+                         interlace=SCAN,   # cadence libre
                          **_SLICE_KW)
     idx = 1
     win_cnt = 0                 # fps sur fenêtre glissante (~1s)
@@ -1113,7 +1112,7 @@ def _video_feeder_legacy():
             except Exception: pass
             time.sleep(1)
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
-                                 FPS_NUM, FPS_DEN, index_mode="free", interlace=SCAN,
+                                 FPS_NUM, FPS_DEN, interlace=SCAN,
                                  **_SLICE_KW)
         if engine["gen"] != cur_gen:          # (re)spawn détecté
             cur_gen = engine["gen"]
@@ -1318,10 +1317,8 @@ def anc_feeder():
     """Produit deux shm ANC cadencés à FPS : anc_0 = TC clip (TC embarqué + position, sinon
     free-run 0) ; anc_1 = TC Antenne playlist (ascendant : frames jouées ; décompte : restant
     jusqu'à la fin de playlist ou la prochaine pause). Suit la position (PTS) du moteur."""
-    w0 = bobimxl.Writer(inst, ANC0_SHM, 0, 0, index_mode="free",
-                        flow_def=bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
-    w1 = bobimxl.Writer(inst, ANC1_SHM, 0, 0, index_mode="free",
-                        flow_def=bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
+    w0 = bobimxl.Writer(inst, ANC0_SHM, 0, 0, flow_def=bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
+    w1 = bobimxl.Writer(inst, ANC1_SHM, 0, 0, flow_def=bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
     interval = 1.0 / FPS
     nxt = time.time()
     while True:
