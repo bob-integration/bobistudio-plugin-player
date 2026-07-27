@@ -953,10 +953,6 @@ def _sample_pos_s(sample):
 _PERIOD_NS = (1_000_000_000 * FPS_DEN) // FPS_NUM  # période NOMINALE ns (catch-up/tolérances)
 # Grille PTP RATIONNELLE (exacte pour cadences fractionnaires NTSC) : trame k à l'instant epoch
 # round(k * 1e9 * den/num) ns (arithmétique entière). _grid_k = index de trame à un instant ns.
-def _grid_k(ns):
-    return (ns * FPS_NUM) // (1_000_000_000 * FPS_DEN)
-def _grid_ns(k):
-    return (k * 1_000_000_000 * FPS_DEN) // FPS_NUM
 clk_lock = threading.Lock()
 _clk = {{"g0": None, "m0": 0.0, "speed": 1.0, "active": False}}
 
@@ -976,7 +972,12 @@ def _clk_media_time(g_ns):
         return _clk["m0"] + _clk["speed"] * ((g_ns - _clk["g0"]) / 1e9)
 
 def _grid_now_ns():
-    return time.clock_gettime_ns(time.CLOCK_REALTIME)
+    """Instant courant sur l'horloge de GRILLE — CLOCK_TAI, via bobimxl.
+
+    Lisait CLOCK_REALTIME, qui vaut l'UTC sur un nœud correctement synchronisé : la cadence et les
+    index se retrouvaient 37 s à côté de la grille de tous les autres producteurs. Vidéo ET audio
+    passent par ici : les faire basculer séparément désynchroniserait l'A/V de tout l'offset."""
+    return bobimxl.now_tai()
 
 def _grid_sleep_until(deadline_ns):
     """Dort jusqu'à l'instant de grille absolu deadline_ns (CLOCK_REALTIME). time.sleep est relatif
@@ -1006,7 +1007,6 @@ def video_feeder():
     pending_m0 = 0.0                         # origine média à utiliser au prochain ancrage
     period = _PERIOD_NS                       # période nominale (métriques/catch-up)
     win_cnt = 0; win_t0 = _grid_now_ns(); win_max_gap = 0; last_w = win_t0
-    kf = _grid_k(_grid_now_ns()) + 2          # index de trame de grille (cadence rationnelle exacte)
     while True:
         if bus_error.is_set():
             bus_error.clear()
@@ -1016,8 +1016,12 @@ def video_feeder():
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
                                  FPS_NUM, FPS_DEN, interlace=SCAN,
                                  **_SLICE_KW)
-            kf = _grid_k(_grid_now_ns()) + 2
-        G = _grid_ns(kf)
+        # Coordonnée ET échéance viennent du point unique (bobimxl). `lookahead=2` : viser deux
+        # créneaux devant, sinon l'échéance est déjà passée au réveil. Le rattrapage d'un creux
+        # d'ordonnancement est inclus — chaque appel repart de la grille COURANTE — d'où la
+        # disparition du compteur incrémenté à la main et de sa garde de ré-alignement.
+        kf = shm.next_index(lookahead=2)
+        G = shm.index_time_ns(kf)
         _grid_sleep_until(G)
         if engine["gen"] != cur_gen:          # (re)spawn → ré-ancrage depuis le seek
             cur_gen = engine["gen"]
@@ -1088,10 +1092,6 @@ def video_feeder():
                 metrics["video_max_gap_ms"] = round(win_max_gap / 1e6, 1)
         if G - win_t0 >= 1_000_000_000:
             win_cnt = 0; win_t0 = G; win_max_gap = 0
-        kf += 1
-        nown = _grid_now_ns()
-        if _grid_ns(kf) < nown - period:      # stall système → re-aligne sans rafale (sur la grille)
-            kf = _grid_k(nown) + 1
 
 
 def _video_feeder_legacy():
