@@ -1,7 +1,10 @@
 {
-  "version": "0.20.0",
-  "date": "2026-07-27",
+  "version": "0.21.0",
+  "date": "2026-08-02",
   "changes": {
+    "Variante libmxl exposée dans /state (0.21.0)": [
+      "GET /state porte désormais `mxl_lib` : {path, variante} de la libmxl RÉELLEMENT chargée (x86-64-v3/glibc-hwcaps ou baseline), lu via bobimxl.lib_info(). Jusqu'ici cette information n'était constatable que PAR NŒUD (app/placement.py) — un conteneur retombé sur la baseline (~20 % de coût en régime consommateur) ne se voyait qu'indirectement. Protégé par try/except : une erreur de lecture ne casse jamais /state."
+    ],
     "Cadence et index sur l'horloge TAI, via le point unique (0.19.0)": [
       "L'index de grain et l'échéance de cadence viennent désormais du point unique (bobimxl.Writer.next_index / index_time_ns / sleep_until_tai), sur l'horloge TAI. Le plugin recalculait sa propre grille à la main, sur CLOCK_REALTIME — qui vaut l'UTC sur un nœud correctement synchronisé, soit 37 s à côté de la grille de tous les autres producteurs du même nœud.",
       "`lookahead=2` porte dans le helper commun le besoin réel qui justifiait ce code local : viser deux créneaux devant pour que l'échéance ne soit pas déjà passée au réveil. Le rattrapage d'un creux d'ordonnancement est inclus (chaque appel repart de la grille courante) — d'où la disparition du compteur incrémenté à la main et de sa garde « si je suis en retard ».",

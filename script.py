@@ -22,6 +22,15 @@ import os, struct, time, json, signal, threading, subprocess, collections
 import numpy as np
 import bobimxl   # migration MXL : vidéo (Writer) + audio (AudioWriter) + ANC (data Writer) — Phases 1/3
 
+
+def _mxl_lib_state():
+    """Variante libmxl réellement chargée (baseline / x86-64-v3) — diagnostic seul, ne doit
+    JAMAIS faire échouer /state."""
+    try:
+        return bobimxl.lib_info()
+    except Exception:
+        return None
+
 try:
     import numpy as _np
 except Exception:
@@ -1424,7 +1433,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
                 "media_root": MEDIA_ROOT,
                 "log_level": LOG_LEVEL,   # lisible en condition de macro
-                "plugin_version": PLUGIN_VERSION}})
+                "plugin_version": PLUGIN_VERSION,
+                "mxl_lib": _mxl_lib_state()}})
         elif path == "/files":
             self._reply(200, {{"files": _list_files(), "media_root": MEDIA_ROOT}})
         elif path == "/lists":
