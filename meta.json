@@ -1,5 +1,5 @@
 {
-  "version": "0.19.0",
+  "version": "0.20.0",
   "date": "2026-07-27",
   "changes": {
     "Cadence et index sur l'horloge TAI, via le point unique (0.19.0)": [

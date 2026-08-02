@@ -472,7 +472,7 @@ def _write_video(w, frame_bytes, fbase, ts=None):
             _emit_grain_sliced(w, gi, vw, frame_bytes)
         else:
             _i, gi, vw = w.open_grain()
-            vw[:len(frame_bytes)] = np.frombuffer(frame_bytes, dtype=np.uint8)
+            bobimxl.blit(vw, np.frombuffer(frame_bytes, dtype=np.uint8))
             w.commit(gi)
     except Exception:
         pass
