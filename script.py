@@ -525,7 +525,7 @@ def _tc_str_to_frames(tc):
 
 def _atc_slot(h, m, s, fr, df=0):
     """Construit le grain ANC portant un paquet ATC (DID 0x60 SDID 0x60), au format NORMATIF
-    RFC 8331 (interopérable — cf. MXL_INTEROP.md ; l'ancien format maison provoquait une perte
+    RFC 8331 (interopérable — cf. docs/reference/MXL_INTEROP.md ; l'ancien format maison provoquait une perte
     silencieuse chez un tiers). Le flowDef annonce `bobi_anc_format: rfc8331` → les
     consommateurs (multiview/recorder) aiguillent seuls via bobimxl.anc_unpack."""
     udw = bobimxl.anc_atc_encode(h, m, s, fr, drop_frame=bool(df))
