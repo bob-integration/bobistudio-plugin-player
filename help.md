@@ -15,9 +15,44 @@ Actions par clip :
 - Clic + play : lecture directe
 - Marques In/Out par clip
 
+Chaque entrée de playlist porte, en plus du fichier : ses propres marques **In/Out**, une case
+**boucle** (reboucle ce clip sur son point In au lieu d'enchaîner sur le suivant) et une case
+**pause** (fige sur la dernière image du clip à la fin, sans avancer — utile pour marquer un point
+d'arrêt du rundown avant reprise manuelle).
+
+**Enchaînement automatique** (`pl_auto`, activé par défaut) : à la fin d'un clip, le player passe
+seul au suivant. Désactiver `pl_auto` laisse le clip figé en fin de lecture (avance manuelle
+uniquement, via Plnext ou double-clic). **Boucle de playlist** (`pl_loop`) : revient au premier clip
+après le dernier au lieu de s'arrêter/geler.
+
+## Marques In/Out et boucle de plage
+
+**In** et **Out** posent des points sur le clip en cours (sans argument = position courante).
+**Effacer les marques** les retire. Avec les deux marques posées, **boucler la plage** (`/rangeloop`)
+reboucle indéfiniment entre In et Out — utile pour caler un plan en attente. Sans marque Out (ou hors
+playlist), la boucle simple (`loop`) reboucle le clip entier depuis son point In (ou 0).
+
+## Vitesse et saut image par image
+
+**Vitesse** (0,25× à 4×, réglage `speed`, pilotable à chaud et par macro) : change la cadence de
+lecture, redémarre la lecture à la position courante. **Pas image par image** (`/step`) : avance ou
+recule d'un nombre de trames donné et fige sur la nouvelle image (même mécanisme que le cue).
+
 ## Timecode
 
 Le TC affiché est **interpolé à 60fps** entre les polls serveur (100ms). La timeline glisse en continu. Survoler la timeline affiche le TC correspondant sans modifier la position de lecture.
+
+Deux flux ANC 2110-40 sont produits en sortie (câblables comme n'importe quelle source data) :
+- `<hostname>_anc_0` — **TC clip** : timecode embarqué du fichier en cours, aligné sur la position de
+  lecture ; en l'absence de TC embarqué, compteur libre depuis 0.
+- `<hostname>_anc_1` — **TC Antenne** : timecode de rundown, distinct du TC clip. Réglable
+  (`/antennatc`) :
+  - **mode** `up` (ascendant, trames jouées depuis le début — ou depuis le dernier reset) ou `down`
+    (décompte).
+  - **cible** `playlist_end` (le décompte vise la fin de la playlist) ou `next_pause` (vise le
+    prochain clip marqué **pause** dans le rundown — pratique pour annoncer un compte à rebours
+    jusqu'au prochain point d'arrêt, pas jusqu'à la fin du conducteur).
+  - `reset` remet le compteur ascendant à zéro (début de playlist).
 
 ## Projet / Stockage
 
@@ -29,13 +64,26 @@ Dans **Médias → Stockage** : cocher un ou plusieurs fichiers vidéo, puis cli
 
 ## Audio
 
-8 canaux, VU-mètres par canal, mute/solo/gain par canal à chaud.
+8 canaux, VU-mètres par canal, mute/solo/gain par canal à chaud (`/audio`). Le gain va de 0 (coupé)
+à ×4 (+12 dB) par canal ; mute et solo se pilotent indépendamment par canal.
 
 ## Sortie
 
 - **Genlock** (activé par défaut) : la sortie est calée sur la grille PTP — plusieurs players démarrés indépendamment restent en phase avec le reste de la chaîne. Un décalage de phase est réglable (`genlock_phase_ms`).
 - **Sortie entrelacée native** (optionnelle, réglage `scan`) : le player peut produire un flux entrelacé (1080i…) sans désentrelacement — les fichiers sont lus tels quels et émis champ par champ.
-- **Fin de clip** : gel sur la dernière image ou boucle, selon la configuration.
+- **Fin de clip** (`end_action`, réglage `/endaction`, appliqué quand la playlist est épuisée sans
+  boucle, ou hors mode playlist) : `freeze` (gel sur la dernière image, défaut), `black` (image
+  noire) ou `loop` (reboucle depuis le point In). La valeur `next` est acceptée mais se comporte
+  aujourd'hui comme `freeze` (gel sur la dernière image) — il n'y a par définition plus de clip
+  suivant à ce point.
+
+## Journal (diagnostic)
+
+`log_level` (défaut « Événements ») : les événements marquants (chargement de fichier, fin de clip,
+reconnexion, repli sur un chemin dégradé) sont toujours écrits ; passer en « Détaillé » ajoute un
+journal par trame — à n'activer que le temps d'un diagnostic, le journal Docker n'est pas roté.
+Réglable à chaud (`/log_level`, sans redéploiement) ou en persistant (config_schema, survit au
+redéploiement).
 
 ## Mode tranche (latence réduite)
 
