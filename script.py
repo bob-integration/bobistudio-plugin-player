@@ -140,12 +140,12 @@ _GST_VFMT = {{
 }}.get((CHROMA, _BPS), "Y42B")
 UV_W = WIDTH // _CW
 UV_H = HEIGHT // _CH
-V_HEADER_SIZE = 64
-V_RING_SIZE   = CONFIG.get("shm_video_ring", 10)
 Y_SIZE        = WIDTH * HEIGHT * _BPS
 UV_SIZE       = UV_W * UV_H * _BPS
 V_FRAME_SIZE  = Y_SIZE + 2 * UV_SIZE
-V_TOTAL_SIZE  = V_HEADER_SIZE + V_RING_SIZE * V_FRAME_SIZE
+# (ex-shm_video_ring/V_RING_SIZE/V_HEADER_SIZE/V_TOTAL_SIZE : dimensionnaient un ancien shm
+# maison ; la sortie vidéo passe par bobimxl (MXL) — profondeur gérée par domaine, cf.
+# réglage de nœud mxl_history_ms. Retiré 2026-08-09, constante morte.)
 
 # ENTRELACÉ NATIF (modèle SDK MXL) : un GRAIN = 1 CHAMP. Le player décode des TRAMES (GStreamer en
 # interlace-mode=interleaved → champs tissés, JAMAIS désentrelacés) puis éclate chaque trame en 2
@@ -173,11 +173,10 @@ def _split_fields(full_b):
 
 A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
-A_HEADER_SIZE = 64
-A_RING_SIZE   = CONFIG.get("shm_audio_ring", 100)
 A_SPMS        = A_SAMPLE_RATE // 1000                  # samples per ms per channel (48)
 A_CHUNK_SIZE  = A_SPMS * A_CHANNELS * 3                # 1152 (1 ms s24be 8ch)
-A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
+# (ex-shm_audio_ring/A_RING_SIZE/A_HEADER_SIZE/A_TOTAL_SIZE : dimensionnaient un ancien shm
+# maison audio ; retiré 2026-08-09, constante morte — A_CHUNK_SIZE reste utile ailleurs.)
 
 inst = bobimxl.Instance()   # domaine MXL ($MXL_DOMAIN ou /dev/shm/mxl) — sortie vidéo
 VIDEO_SHM = HOSTNAME
