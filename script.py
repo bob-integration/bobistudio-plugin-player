@@ -189,8 +189,8 @@ ANC_HDR   = 64
 ANC_RING  = 8
 ANC_SLOT  = 8192
 ANC_TOTAL = ANC_HDR + ANC_RING * ANC_SLOT
-ANC0_SHM  = HOSTNAME + "_anc_0"     # TC clip (embarqué du clip, sinon free-run 0)
-ANC1_SHM  = HOSTNAME + "_anc_1"     # TC Antenne (playlist : ascendant / décompte)
+ANC0_SHM  = HOSTNAME + "_anc_1"     # TC clip (embarqué du clip, sinon free-run 0)
+ANC1_SHM  = HOSTNAME + "_anc_2"     # TC Antenne (playlist : ascendant / décompte)
 
 def _norm_speed(v):
     try: v = float(v)
