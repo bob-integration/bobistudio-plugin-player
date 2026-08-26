@@ -11,6 +11,21 @@ window.MXLPlugins["player"] = {
     const toast = (ctx && ctx.toast) || (()=>{});
     const inst  = (ctx && ctx.instance) || {};
 
+    /* i18n (catalogue plugin.player.*). Clé non résolue → on garde le français du 2e argument :
+     * `window.t` rend la clé brute quand elle manque, l'écrire afficherait son nom. */
+    const T = (k, repli) => {
+      const v = window.t ? window.t(k) : k;
+      return (v && v !== k) ? v : (repli !== undefined ? repli : k);
+    };
+    // Fragment statique : textes + attributs, traduits AVANT le premier rendu.
+    if (window.t) {
+      el.querySelectorAll('[data-i18n]').forEach(n => { n.textContent = T(n.dataset.i18n, n.textContent); });
+      el.querySelectorAll('[data-i18n-title]').forEach(n => { n.title = T(n.dataset.i18nTitle, n.title); });
+      // `-html` : le texte porte un <br> — on remplace le BALISAGE, jamais du texte utilisateur.
+      el.querySelectorAll('[data-i18n-html]').forEach(n => { n.innerHTML = T(n.dataset.i18nHtml, n.innerHTML); });
+      el.querySelectorAll('[data-i18n-ph]').forEach(n => { n.placeholder = T(n.dataset.i18nPh, n.placeholder); });
+    }
+
     const api = (path, body) => fetch(`/api/containers/${vmid}/plugin${path}`, {
       method: body===undefined ? 'GET' : 'POST',
       headers: {'Content-Type':'application/json'},
@@ -82,7 +97,8 @@ window.MXLPlugins["player"] = {
       const sel = $('.plb-files'); const cur = sel.value;
       try{
         const data = await (await api('/files')).json();
-        sel.innerHTML = '<option value="">— fichiers disponibles ('+(data.files||[]).length+') —</option>';
+        sel.innerHTML = '<option value="">' + T('plugin.player.files_avail_n', '— fichiers disponibles ({n}) —')
+                          .replace('{n}', (data.files||[]).length) + '</option>';
         (data.files||[]).forEach(f=>{
           const o=document.createElement('option');
           o.value=f.path; o.textContent=`${f.path} (${fmtSize(f.size)})`;
@@ -166,13 +182,13 @@ window.MXLPlugins["player"] = {
     // ── playlist (table à colonnes configurables) ───────────────────────
     // Colonnes optionnelles (les colonnes #, Clip, Statut, action restent toujours visibles).
     const PL_COLS = [
-      {key:'in',     label:'TC Début'},
-      {key:'out',    label:'TC Fin'},
-      {key:'dur',    label:'Durée'},
-      {key:'airin',  label:'Antenne Déb.'},
-      {key:'airout', label:'Antenne Fin'},
-      {key:'loop',   label:'Loop'},
-      {key:'pause',  label:'Pause fin'},
+      {key:'in',     label:T('plugin.player.col_in',     'TC Début')},
+      {key:'out',    label:T('plugin.player.col_out',    'TC Fin')},
+      {key:'dur',    label:T('plugin.player.col_dur',    'Durée')},
+      {key:'airin',  label:T('plugin.player.col_airin',  'Antenne Déb.')},
+      {key:'airout', label:T('plugin.player.col_airout', 'Antenne Fin')},
+      {key:'loop',   label:T('plugin.player.col_loop',   'Loop')},
+      {key:'pause',  label:T('plugin.player.col_pause',  'Pause fin')},
     ];
     const COLS_KEY='plb-pl-cols';
     const COLS_DEF={in:true,out:true,dur:true,airin:false,airout:false,loop:true,pause:false};
@@ -217,9 +233,9 @@ window.MXLPlugins["player"] = {
       const pl=S.playlist||[]; const cur=S.pl_index; const v=colsVis();
       $('.plb-pl-empty').hidden = !!pl.length; tbl.hidden = !pl.length;
       // en-tête
-      let th='<tr><th>#</th><th>Clip</th>';
+      let th='<tr><th>#</th><th>' + T('plugin.player.col_clip','Clip') + '</th>';
       PL_COLS.forEach(c=>{ if(v[c.key]) th+=`<th>${c.label}</th>`; });
-      th+='<th>État</th><th></th></tr>';
+      th+='<th>' + T('plugin.player.col_state','État') + '</th><th></th></tr>';
       thead.innerHTML=th;
       // corps
       let air=0; tbody.innerHTML='';
@@ -237,11 +253,11 @@ window.MXLPlugins["player"] = {
           else if(c.key==='airin')  cells+=`<td class="plb-col-tc muted">${tc(airin).slice(0,8)}</td>`;
           else if(c.key==='airout') cells+=`<td class="plb-col-tc muted">${tc(airout).slice(0,8)}</td>`;
           else if(c.key==='loop')  cells+=`<td class="plb-col-loop"><input type="checkbox" ${it.loop?'checked':''}></td>`;
-          else if(c.key==='pause') cells+=`<td class="plb-col-pause"><input type="checkbox" title="Pause sur dernière image en fin de clip" ${it.pause?'checked':''}></td>`;
+          else if(c.key==='pause') cells+=`<td class="plb-col-pause"><input type="checkbox" title="${T('plugin.player.freeze_tip','Pause sur dernière image en fin de clip')}" ${it.pause?'checked':''}></td>`;
         });
         let tag=''; if(i===cur) tag='<span class="plb-pl-tag pgm">PGM</span>';
         else if(isNext && S.pl_auto) tag='<span class="plb-pl-tag pvw">NEXT</span>';
-        cells+=`<td>${tag}</td><td><button class="plb-pl-del" title="Retirer">✕</button></td>`;
+        cells+=`<td>${tag}</td><td><button class="plb-pl-del" title="${T('plugin.player.remove_tip','Retirer')}">✕</button></td>`;
         tr.innerHTML=cells;
         tr.onclick=()=>{ plSel=i; tbody.querySelectorAll('tr').forEach(r=>r.classList.remove('sel')); tr.classList.add('sel'); };
         tr.ondblclick=()=>loadClip(i,false);
@@ -269,7 +285,7 @@ window.MXLPlugins["player"] = {
         plEditing=false;
         if(save){ const a=plModel(); a[i][field]= inp.value.trim()? parseTc(inp.value) : null;
           // cohérence : out > in
-          if(a[i].in!=null && a[i].out!=null && a[i].out<=a[i].in){ toast('TC Fin doit être > TC Début','warning'); }
+          if(a[i].in!=null && a[i].out!=null && a[i].out<=a[i].in){ toast(T('plugin.player.tc_order','TC Fin doit être > TC Début'),'warning'); }
           else savePlaylist(a); return;
         }
         renderPlaylist();
@@ -280,19 +296,19 @@ window.MXLPlugins["player"] = {
     async function addToPlaylist(f){
       if(!f){ toast('Indiquez un fichier','warning'); return; }
       const a=plModel(); a.push({file:f,in:null,out:null,loop:false,pause:false});
-      await api('/playlist',{files:a}); toast('Ajouté : '+baseName(f),'info'); setTimeout(refresh,250);
+      await api('/playlist',{files:a}); toast(T('plugin.player.added','Ajouté : ')+baseName(f),'info'); setTimeout(refresh,250);
     }
     // play=false => charge le clip calé sur sa 1re image, en pause (cue) ; double-clic.
     // play=true  => mise à l'antenne (lecture) ; bouton TAKE.
     async function loadClip(i, play){
-      if(i==null||i<0){ toast('Sélectionnez un clip','warning'); return; }
+      if(i==null||i<0){ toast(T('plugin.player.pick_clip','Sélectionnez un clip'),'warning'); return; }
       await api('/plgoto',{index:i, play:!!play}); setTimeout(refresh,400);
     }
 
     // ── actions ─────────────────────────────────────────────────────────
     async function load(f){
       if(!f){ toast('Indiquez un fichier','warning'); return; }
-      await api('/file',{file:f}); toast('Lecture : '+f,'info'); setTimeout(refresh,500);
+      await api('/file',{file:f}); toast(T('plugin.player.playing_prefix','Lecture : ')+f,'info'); setTimeout(refresh,500);
     }
     $('.plb-load').onclick    = ()=> load($('.plb-file').value.trim());
     $('.plb-add').onclick     = ()=> addToPlaylist($('.plb-file').value.trim() || $('.plb-files').value);
@@ -330,26 +346,26 @@ window.MXLPlugins["player"] = {
     // export / import de playlists (dossier MEDIA_ROOT/Playlist côté container)
     const listsBtn=$('.plb-loadlist-btn'), listsPop=$('.plb-lists-pop');
     $('.plb-savelist').onclick = async ()=>{
-      const name=(window.prompt('Nom de la playlist à enregistrer :','')||'').trim();
+      const name=(window.prompt(T('plugin.player.pl_name_prompt','Nom de la playlist à enregistrer :'),'')||'').trim();
       if(!name) return;
       const r=await (await api('/savelist',{name})).json();
-      if(r&&r.ok) toast('Playlist enregistrée : '+r.name,'info');
-      else toast('Échec enregistrement : '+((r&&r.error)||'?'),'error');
+      if(r&&r.ok) toast(T('plugin.player.pl_saved','Playlist enregistrée : ')+r.name,'info');
+      else toast(T('plugin.player.pl_save_fail','Échec enregistrement : ')+((r&&r.error)||'?'),'error');
     };
     async function openLists(){
       listsPop.hidden=false; colsPop.hidden=true;
       listsPop.innerHTML='<div class="plb-list-empty">Chargement…</div>';
       let data; try{ data=await (await api('/lists')).json(); }catch(e){ data=null; }
       const lists=(data&&data.lists)||[];
-      if(!lists.length){ listsPop.innerHTML='<div class="plb-list-empty">Aucune playlist enregistrée.</div>'; return; }
+      if(!lists.length){ listsPop.innerHTML=('<div class="plb-list-empty">' + T('plugin.player.no_playlist','Aucune playlist enregistrée.') + '</div>'); return; }
       listsPop.innerHTML='';
       lists.forEach(l=>{
         const row=document.createElement('div'); row.className='plb-list-row';
         row.innerHTML=`<span class="plb-list-name" title="${esc(l.name)}">${esc(l.name)}</span><span class="plb-list-n">${l.items} clip${l.items>1?'s':''}</span>`;
         row.onclick=async ()=>{ listsPop.hidden=true;
           const r=await (await api('/loadlist',{name:l.name})).json();
-          if(r&&r.ok){ plSel=-1; toast('Playlist chargée : '+l.name+' ('+r.count+' clips)','info'); setTimeout(refresh,300); }
-          else toast('Échec chargement : '+((r&&r.error)||'?'),'error');
+          if(r&&r.ok){ plSel=-1; toast(T('plugin.player.pl_loaded','Playlist chargée : ')+l.name+' ('+r.count+' clips)','info'); setTimeout(refresh,300); }
+          else toast(T('plugin.player.pl_load_fail','Échec chargement : ')+((r&&r.error)||'?'),'error');
         };
         listsPop.appendChild(row);
       });
@@ -381,7 +397,7 @@ window.MXLPlugins["player"] = {
     function dedClose() {
       dedPanel.style.display='none'; dedIframe.src='';
       previewPh.style.display='';
-      $('.plb-ded-btn').textContent='Monitor dédié';
+      $('.plb-ded-btn').textContent=T('plugin.player.ded_monitor','Monitor dédié');
     }
 
     function dedShowStream(embedUrl){
@@ -389,7 +405,7 @@ window.MXLPlugins["player"] = {
       dedLog.style.display    = 'none';
       dedIframe.src           = embedUrl;
       dedIframe.style.display = '';
-      $('.plb-ded-btn').textContent = 'Monitor dédié ✓';
+      $('.plb-ded-btn').textContent = T('plugin.player.monitor_ok','Monitor dédié ✓');
     }
     function dedShowCreate(){
       dedCrWrap.style.display = '';
@@ -424,7 +440,7 @@ window.MXLPlugins["player"] = {
         if(s.embed_url) setTimeout(()=>{ dedShowStream(s.embed_url); }, 600);
         else { createBtn.disabled=false; dedCrWrap.querySelector('p').style.display=''; }
       } catch(e){
-        dedLog.textContent += `\n❌ Erreur : ${e.message}`; createBtn.disabled=false;
+        dedLog.textContent += (T('plugin.player.error_nl','\n❌ Erreur : ') + e.message); createBtn.disabled=false;
       }
     }
 
@@ -453,15 +469,17 @@ window.MXLPlugins["player"] = {
     // ── refresh /state → UI ─────────────────────────────────────────────
     async function refresh(){
       let s; try{ s = await (await api('/state')).json(); }
-      catch(e){ status.textContent='état indisponible'; return; }
+      catch(e){ status.textContent=T('plugin.player.state_na','état indisponible'); return; }
       S = s; outFps = (s.output&&s.output.fps)||25;
       const dur=s.duration||0, pos=s.position||0;
 
       // état / clip (badge + couleur du TC via data-st sur l'écran)
-      const st=$('.plb-state'); let stk='stop', stl='arrêt';
-      if(s.eof){ stk='eof'; stl='fin'; }
-      else if(s.playing){ stk='play'; stl='lecture'; }
-      else if(s.paused){ stk='pause'; stl='pause'; }
+      // Le badge d'état passe par le catalogue, comme la ligne d'état sous le lecteur : les deux
+      // affichaient le même mot, l'un traduit et l'autre non (signalé en recette le 2026-08-24).
+      const st=$('.plb-state'); let stk='stop', stl=T('plugin.player.st_stopped','arrêt');
+      if(s.eof){ stk='eof'; stl=T('plugin.player.st_eof','fin'); }
+      else if(s.playing){ stk='play'; stl=T('plugin.player.st_playing','lecture'); }
+      else if(s.paused){ stk='pause'; stl=T('plugin.player.st_paused','pause'); }
       st.dataset.st=stk; st.textContent=stl;
       $('.plb-screen').dataset.st=stk;
       $('.plb-clip').textContent = s.file || '—';
@@ -518,7 +536,14 @@ window.MXLPlugins["player"] = {
         renderAudioBtns(); }
       renderLevels(s.levels);
 
-      status.textContent = `${s.playing?'lecture':(s.paused?'pause':'arrêt')} · ${s.fps||0} fps · sortie ${s.output?`${s.output.width}×${s.output.height}@${s.output.fps}`:'?'} · racine ${s.media_root} · v${s.plugin_version}`;
+      const _etat = s.playing ? T('plugin.player.st_playing','lecture')
+                  : (s.paused ? T('plugin.player.st_paused','pause') : T('plugin.player.st_stopped','arrêt'));
+      status.textContent = T('plugin.player.status_line', '{etat} · {fps} fps · sortie {sortie} · racine {racine} · v{version}')
+        .replace('{etat}', _etat)
+        .replace('{fps}', s.fps || 0)
+        .replace('{sortie}', s.output ? `${s.output.width}×${s.output.height}@${s.output.fps}` : '?')
+        .replace('{racine}', s.media_root)
+        .replace('{version}', s.plugin_version);
 
       // cadence adaptative : rapide en lecture, lent au repos
       schedule(s.playing ? 100 : 1200);
