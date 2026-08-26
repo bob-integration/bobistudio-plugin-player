@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8ch). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -41,7 +41,15 @@
     },
     "genlock": true,
     "genlock_phase_ms": 0.0,
-    "log_level": "info"
+    "log_level": "info",
+    "soustitre": {
+      "actif": false,
+      "lignes": [
+        "BOBI STUDIO - MIRE OP-47"
+      ],
+      "magazine": 8,
+      "page": 801
+    }
   },
   "media_volume": true,
   "resources": {
@@ -103,7 +111,8 @@
       "/savelist",
       "/loadlist",
       "/pl_entries",
-      "/log_level"
+      "/log_level",
+      "/soustitre"
     ],
     "read_endpoints": [
       "/state",
@@ -285,6 +294,28 @@
               "label": "Erreurs seules"
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "soustitre_texte",
+      "label": "Sous-titre OP-47 : changer le texte",
+      "path": "/soustitre",
+      "body": [
+        {
+          "key": "texte",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "soustitre_actif",
+      "label": "Sous-titre OP-47 : activer la mire",
+      "path": "/soustitre",
+      "body": [
+        {
+          "key": "actif",
+          "type": "bool"
         }
       ]
     }

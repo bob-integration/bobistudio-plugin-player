@@ -312,6 +312,23 @@ state = {{
                     "gain": [1.0]*A_CHANNELS}},
     # TC Antenne (niveau playlist) : mode 'up' (ascendant) | 'down' (décompte) ; cible du décompte
     # 'playlist_end' (fin de playlist) | 'next_pause' (prochain item marqué pause).
+    # ── SOUS-TITRES OP-47, DANS LE FLUX ANC DU TC CLIP ──────────────────────────────────
+    # ⚠ POURQUOI CE GÉNÉRATEUR EXISTE : il n'y avait AUCUNE source de sous-titres sur le parc.
+    # La seule source 2110 externe émet un 2110-40 bien formé mais VIDE, et le seul producteur
+    # ANC interne — ce lecteur — n'écrivait que du timecode. Un décodeur OP-47 mis en service
+    # sans source réelle ne peut être prouvé que par un aller-retour sur lui-même, ce qui ne
+    # démontre que sa cohérence interne. Ceci donne une vraie source sur le bus.
+    #
+    # ⚠ ET CE QU'ELLE PROUVE A UNE LIMITE, qu'il faut écrire plutôt que laisser croire :
+    # `op47_encode_lignes` fabrique une charge MINIMALE — ni descripteurs de ligne, ni compteur
+    # de séquence, ni checksum de paquet — parce que la structure exacte de l'en-tête OP-47
+    # n'a pas pu être vérifiée sur la norme. C'est une mire de CHAÎNE INTERNE (écriture → bus →
+    # décodage), pas une mire de conformité opposable à un tiers. Ne pas la vendre comme telle.
+    "soustitre": {{"actif": bool((CONFIG.get("soustitre") or {{}}).get("actif")),
+                   "lignes": list((CONFIG.get("soustitre") or {{}}).get("lignes") or
+                                  ["BOBI STUDIO - MIRE OP-47"]),
+                   "magazine": int((CONFIG.get("soustitre") or {{}}).get("magazine") or 8),
+                   "page": int((CONFIG.get("soustitre") or {{}}).get("page") or 801)}},
     "antenna_tc": {{"mode": str((CONFIG.get("antenna_tc") or {{}}).get("mode") or "up"),
                     "target": str((CONFIG.get("antenna_tc") or {{}}).get("target") or "playlist_end")}},
     "_clip_tc":   0,          # TC de départ du clip courant (en frames @FPS), 0 si non embarqué
@@ -522,14 +539,42 @@ def _tc_str_to_frames(tc):
     h, mi, s, f = (int(x) for x in m.groups())
     return (h * 3600 + mi * 60 + s) * FPS + f
 
+def _op47_paquet():
+    """Paquet OP-47 (DID 0x43 SDID 0x02) portant les lignes de sous-titre, ou None.
+
+    ⚠ MINIMAL, ET C'EST DIT. Voir le commentaire de l'état `soustitre` : cette charge prouve la
+    chaîne interne, pas la conformité à un tiers."""
+    with state_lock:
+        st = dict(state.get("soustitre") or {{}})
+    if not st.get("actif"):
+        return None
+    lignes = [str(x) for x in (st.get("lignes") or []) if str(x).strip()][:4]
+    if not lignes:
+        return None
+    try:
+        udw = bobimxl.op47_encode_lignes(lignes, magazine=int(st.get("magazine") or 8))
+    except Exception:                                              # noqa: BLE001
+        return None
+    # Ligne 20 : la première ligne VBI de la zone télétexte en 625, celle qu'un décodeur
+    # cherche par défaut. Le descripteur n'étant pas posé, c'est l'adresse ANC qui la porte.
+    return {{"did": 0x43, "sdid": 0x02, "line": 20, "hori": 0xFFF, "udw": udw}}
+
+
 def _atc_slot(h, m, s, fr, df=0):
     """Construit le grain ANC portant un paquet ATC (DID 0x60 SDID 0x60), au format NORMATIF
     RFC 8331 (interopérable — cf. docs/reference/MXL_INTEROP.md ; l'ancien format maison provoquait une perte
     silencieuse chez un tiers). Le flowDef annonce `bobi_anc_format: rfc8331` → les
     consommateurs (multiview/recorder) aiguillent seuls via bobimxl.anc_unpack."""
     udw = bobimxl.anc_atc_encode(h, m, s, fr, drop_frame=bool(df))
-    return bobimxl.anc_pack_rfc8331([{{"did": 0x60, "sdid": 0x60, "line": 9, "hori": 0xFFF,
-                                      "udw": udw}}])
+    paquets = [{{"did": 0x60, "sdid": 0x60, "line": 9, "hori": 0xFFF, "udw": udw}}]
+    # ★ DANS LE MÊME GRAIN QUE LE TIMECODE, et pas dans un flux à part. Un vrai flux 2110-40
+    # transporte plusieurs types de paquets ; en mettre deux ici donne au scope de quoi
+    # exercer son INVENTAIRE en plus de son décodage — ce qu'un flux à paquet unique ne
+    # permettrait pas de vérifier.
+    op = _op47_paquet()
+    if op is not None:
+        paquets.append(op)
+    return bobimxl.anc_pack_rfc8331(paquets)
 
 def _write_anc(w, slot_bytes):
     """Écrit un grain ANC (data MXL, video/smpte291) — payload RFC 8331 (cf. _atc_slot)."""
@@ -1610,6 +1655,27 @@ class ControlHandler(BaseHTTPRequestHandler):
             if mode not in ("freeze", "black", "loop", "next"): mode = "freeze"
             with state_lock: state["end_action"] = mode
             self._reply(200, {{"ok": True, "end_action": mode}})
+        elif path == "/soustitre":
+            # Générateur de sous-titres OP-47 : mire de chaîne pour la recette du scope.
+            with state_lock:
+                st = state["soustitre"]
+                if "actif" in body:
+                    st["actif"] = bool(body["actif"])
+                if "lignes" in body:
+                    v = body["lignes"]
+                    if isinstance(v, str):
+                        v = [x for x in v.split("|")]
+                    st["lignes"] = [str(x)[:40] for x in (v or [])][:4]
+                if "texte" in body:              # forme courte : une seule ligne
+                    st["lignes"] = [str(body["texte"])[:40]]
+                for cle, bas, haut in (("magazine", 1, 8), ("page", 100, 899)):
+                    if cle in body:
+                        try:
+                            st[cle] = max(bas, min(haut, int(body[cle])))
+                        except (TypeError, ValueError):
+                            return self._reply(400, {{"error": "%s invalide" % cle}})
+                out = dict(st)
+            self._reply(200, {{"ok": True, "soustitre": out}})
         elif path == "/antennatc":
             # Réglage du TC Antenne (flux ANC anc_1) : mode up|down, cible playlist_end|next_pause,
             # reset=True remet le compteur ascendant à zéro (début de playlist).

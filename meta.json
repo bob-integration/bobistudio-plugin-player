@@ -1,5 +1,5 @@
 {
-  "version": "0.21.1",
+  "version": "0.23.0",
   "date": "2026-08-09",
   "changes": {
     "Audit shm_video_ring/shm_audio_ring : purge du legacy MXL (0.21.1)": [
