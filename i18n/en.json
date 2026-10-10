@@ -1,7 +1,7 @@
 {
   "plugin.player.add_tip": "Add to the playlist",
   "plugin.player.added": "Added: ",
-  "plugin.player.audio_8ch": "Audio · 8 channels",
+  "plugin.player.audio_8ch": "Audio · 8 outputs",
   "plugin.player.autochain_tip": "Auto-chaining",
   "plugin.player.col_airin": "On-air start",
   "plugin.player.col_airout": "On-air end",
@@ -80,5 +80,7 @@
   "type.player.cfg.slice_mode.label": "Slice mode (sub-frame latency)",
   "type.player.label": "Player",
   "type.player.wire.produces.2": "Clip TC",
-  "type.player.wire.produces.3": "On-air TC"
+  "type.player.wire.produces.3": "On-air TC",
+  "plugin.player.route_tip": "Source channel sent to this output (P1 = track 1)",
+  "plugin.player.route_absent": "(absent)"
 }

@@ -1,7 +1,17 @@
 {
-  "version": "0.23.0",
-  "date": "2026-08-09",
+  "version": "0.24.0",
+  "date": "2026-10-10",
   "changes": {
+    "Toutes les pistes audio, routage réglable, cadence tenue (0.24.0)": [
+      "★ CADENCE : la sortie tombait à la MOITIÉ de la cadence — 12,5 i/s en 1080p25 et 8,3 en 1080i25, mesuré au banc le 2026-10-10. Trois causes empilées : `next_index(lookahead=2)` puis sommeil jusqu'à l'échéance (cadence divisée par 2, même défaut qu'avsync/stills en août) ; en progressif, `open_grain()` sans index qui réservait un SECOND créneau par trame ; en entrelacé, l'éclatement en champs (quatre passes sur 8 Mo) qui coûtait 42-45 ms pour 40 de budget. Après : 25,0 i/s stables dans les deux balayages, écriture d'une trame entrelacée en 2 ms au lieu de 45.",
+      "★ PISTES AUDIO : chaque piste du fichier est décodée (un appsink par piste, branché à son apparition). Avant, seule la 1re piste était branchée : un MXF à 16 pistes mono en perdait 15 sans un mot.",
+      "★ ROUTAGE réglable : les canaux des pistes, numérotés à la suite (P1, P2… ou P2.1 pour une piste multicanal), sont routés vers les 8 sorties — sélecteur sous chaque VU-mètre, POST /audio_route ({route:[…]} ou {out, src}), action de macro « router un canal », réglage persistant `audio_route`. 0 = silence ; un canal absent du clip sort en silence et le routage est conservé pour le suivant.",
+      "Clip SANS audio : il ne démarrait jamais (la branche audio attendait un préroll qui ne venait pas). Il joue désormais, la sortie audio est en silence.",
+      "MPEG-2 entrelacé : échec « Internal data stream error » — le décodeur sort `interlace-mode=mixed`, que videoconvert ne convertit pas vers `interleaved` exigé. Le balayage n'est plus imposé (aucun désentrelaceur : les trames restent tissées) ; la colorimétrie de sortie l'est (BT.709, celle qu'annonce le flowDef), un décodeur sans matrice déclarée laissant sinon videoconvert choisir seul.",
+      "Threads de sortie SUPERVISÉS : une exception relance le thread après journalisation (compteur `feeder_restarts` sur :8080) au lieu de figer la sortie avec un conteneur « up ».",
+      "/state : `audio_sources`, `audio_source_count`, `audio_tracks`, `has_video` ; états de macro `audio_source_count`, `eof`, `position`.",
+      "RETRAIT du mode non genlocké (`genlock=off`) : jamais réglable depuis l'interface, il dupliquait les deux feeders. Une config qui le demande est signalée au démarrage."
+    ],
     "Audit shm_video_ring/shm_audio_ring : purge du legacy MXL (0.21.1)": [
       "MORT — shm_video_ring/shm_audio_ring ne dimensionnaient plus rien (E/S via bobimxl/MXL) : constantes retirées"
     ],

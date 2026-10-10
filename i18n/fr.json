@@ -1,7 +1,7 @@
 {
   "plugin.player.add_tip": "Ajouter à la playlist",
   "plugin.player.added": "Ajouté : ",
-  "plugin.player.audio_8ch": "Audio · 8 canaux",
+  "plugin.player.audio_8ch": "Audio · 8 sorties",
   "plugin.player.autochain_tip": "Auto-enchaînement",
   "plugin.player.col_airin": "Antenne Déb.",
   "plugin.player.col_airout": "Antenne Fin",
@@ -80,5 +80,7 @@
   "type.player.cfg.slice_mode.label": "Mode tranche (latence sous-image)",
   "type.player.label": "Player",
   "type.player.wire.produces.2": "TC clip",
-  "type.player.wire.produces.3": "TC antenne"
+  "type.player.wire.produces.3": "TC antenne",
+  "plugin.player.route_tip": "Canal source envoyé sur cette sortie (P1 = piste 1)",
+  "plugin.player.route_absent": "(absent)"
 }

@@ -187,6 +187,10 @@
 .plb-meter-peak { position:absolute; left:0; width:100%; height:2px; background:var(--text-strong); opacity:0.8; bottom:0; }
 .plb-meter-ch { font-family:var(--font-mono); font-size:0.66em; color:var(--text-muted); }
 .plb-meter-btns { display:flex; flex-direction:column; gap:2px; }
+/* Sélecteur de canal source (routage) : compact, police technique ; « éteint » = silence ou absent. */
+.plb-meter-src { font-family:var(--font-mono); font-size:0.62em; padding:1px 2px; width:100%; max-width:52px;
+                 min-height:0; margin:0; }
+.plb-meter-src.is-off { color:var(--text-muted); }
 .plb-meter-btns button { font-family:var(--font-mono); font-size:0.6em; padding:1px 4px; min-height:0; margin:0;
     border:1px solid var(--border-soft); border-radius:2px; background:var(--bg-input); color:var(--text-muted); cursor:pointer; }
 .plb-meter-btns button.on[data-k="m"] { background:var(--status-stopped-bg); color:var(--status-stopped-fg); border-color:var(--status-stopped-fg); }

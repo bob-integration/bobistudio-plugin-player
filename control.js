@@ -149,6 +149,7 @@ window.MXLPlugins["player"] = {
         const m=document.createElement('div'); m.className='plb-meter';
         m.innerHTML=`<div class="plb-meter-bar" title="Molette = gain"><div class="plb-meter-fill"></div><div class="plb-meter-peak"></div></div>
           <span class="plb-meter-ch">${c+1}</span>
+          <select class="plb-meter-src" title="${T('plugin.player.route_tip','Canal source envoyé sur cette sortie')}"></select>
           <div class="plb-meter-btns"><button data-k="m" title="Mute">M</button><button data-k="s" title="Solo">S</button></div>`;
         const bar=m.querySelector('.plb-meter-bar');
         bar.addEventListener('wheel', ev=>{ ev.preventDefault();
@@ -156,6 +157,8 @@ window.MXLPlugins["player"] = {
           m.querySelector('.plb-meter-ch').textContent=Math.abs((audio.gain[c]||1)-1)<0.05?(c+1):((audio.gain[c]||1).toFixed(1)+'×');
           pushAudio();
         }, {passive:false});
+        // Routage : la sortie c reçoit le canal source choisi (0 = silence), à chaud.
+        m.querySelector('.plb-meter-src').onchange=ev=>{ api('/audio_route',{out:c+1, src:parseInt(ev.target.value)||0}); };
         m.querySelector('[data-k="m"]').onclick=()=>{ audio.mute[c]=!audio.mute[c]; pushAudio(); renderAudioBtns(); };
         m.querySelector('[data-k="s"]').onclick=()=>{ audio.solo[c]=!audio.solo[c]; pushAudio(); renderAudioBtns(); };
         host.appendChild(m);
@@ -167,6 +170,23 @@ window.MXLPlugins["player"] = {
       $$('.plb-meter').forEach((m,c)=>{
         m.querySelector('[data-k="m"]').classList.toggle('on', !!audio.mute[c]);
         m.querySelector('[data-k="s"]').classList.toggle('on', !!audio.solo[c]);
+      });
+    }
+    // Options des sélecteurs = canaux SOURCE du clip chargé (P1… pour une piste mono, P2.1… pour
+    // une piste multicanal). Un canal routé absent du clip reste affiché « (absent) » : il sortira
+    // en silence ici, mais le routage est conservé pour le clip suivant qui le porte.
+    let _srcSig='';
+    function renderRoute(sources, route){
+      sources=sources||[]; route=route||[];
+      const sig=JSON.stringify([sources.map(x=>x.label), route]);
+      if(sig===_srcSig) return; _srcSig=sig;
+      $$('.plb-meter').forEach((m,c)=>{
+        const sel=m.querySelector('.plb-meter-src'); if(!sel || sel===document.activeElement) return;
+        const cur=route[c]??(c+1);
+        let h=`<option value="0">—</option>`+sources.map(x=>`<option value="${x.index}">${x.label}</option>`).join('');
+        if(cur>sources.length) h+=`<option value="${cur}">${cur} ${T('plugin.player.route_absent','(absent)')}</option>`;
+        sel.innerHTML=h; sel.value=String(cur);
+        sel.classList.toggle('is-off', cur===0 || cur>sources.length);
       });
     }
     function renderLevels(levels){
@@ -533,7 +553,7 @@ window.MXLPlugins["player"] = {
 
       // audio
       if(s.audio){ audio={ mute:(s.audio.mute||[]).slice(), solo:(s.audio.solo||[]).slice(), gain:(s.audio.gain||[]).slice() };
-        renderAudioBtns(); }
+        renderAudioBtns(); renderRoute(s.audio_sources, s.audio.route); }
       renderLevels(s.levels);
 
       const _etat = s.playing ? T('plugin.player.st_playing','lecture')

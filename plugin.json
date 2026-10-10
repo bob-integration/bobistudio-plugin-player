@@ -9,8 +9,8 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.23.0",
-  "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8ch). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
+  "version": "0.24.0",
+  "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
     "label": "Medias",
@@ -112,14 +112,17 @@
       "/loadlist",
       "/pl_entries",
       "/log_level",
-      "/soustitre"
+      "/soustitre",
+      "/audio_route",
+      "/audio_sources"
     ],
     "read_endpoints": [
       "/state",
       "/files",
       "/lists",
       "/thumb",
-      "/pl_entries"
+      "/pl_entries",
+      "/audio_sources"
     ]
   },
   "param_tree": {
@@ -318,6 +321,28 @@
           "type": "bool"
         }
       ]
+    },
+    {
+      "id": "audio_route",
+      "label": "Audio : router un canal source vers une sortie",
+      "endpoint": "/audio_route",
+      "params": [
+        {
+          "key": "out",
+          "label": "Canal de sortie (1-8)",
+          "type": "number",
+          "default": 1,
+          "min": 1,
+          "max": 8
+        },
+        {
+          "key": "src",
+          "label": "Canal source (0 = silence)",
+          "type": "number",
+          "default": 1,
+          "options_endpoint": "/audio_sources"
+        }
+      ]
     }
   ],
   "state": [
@@ -334,9 +359,38 @@
       "endpoint": "/state",
       "path": "file",
       "type": "text"
+    },
+    {
+      "id": "audio_source_count",
+      "label": "Nombre de canaux audio source du clip",
+      "endpoint": "/state",
+      "path": "audio_source_count",
+      "type": "number"
+    },
+    {
+      "id": "eof",
+      "label": "Fin du média atteinte",
+      "endpoint": "/state",
+      "path": "eof",
+      "type": "bool"
+    },
+    {
+      "id": "position",
+      "label": "Position (s)",
+      "endpoint": "/state",
+      "path": "position",
+      "type": "number"
     }
   ],
   "config_schema": [
+    {
+      "key": "audio_route",
+      "type": "text",
+      "label": "Routage audio au démarrage",
+      "help": "Pour chacun des 8 canaux de sortie, le n° du canal SOURCE (1 = 1re piste ; les canaux des pistes sont numérotés à la suite), séparés par des virgules ; 0 = silence. Ex. « 9,10,11,12,13,14,15,16 » pour sortir les pistes 9 à 16 d'un MXF à 16 pistes. Défaut 1,2,3,4,5,6,7,8. Se règle aussi à chaud depuis l'interface du lecteur et par macro.",
+      "default": "1,2,3,4,5,6,7,8",
+      "scope": "user"
+    },
     {
       "key": "slice_mode",
       "hidden": true,
