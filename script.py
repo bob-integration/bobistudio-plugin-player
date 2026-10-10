@@ -396,8 +396,11 @@ def _handle_sigbus(signum, frame):
 signal.signal(signal.SIGBUS, _handle_sigbus)
 
 
-MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".avi", ".ts", ".m4v", ".webm", ".mpg",
-              ".mpeg", ".mp3", ".wav", ".aac", ".flac", ".m4a", ".ogg")
+# `.mxf` manquait jusqu'en 0.24.1 : LE conteneur broadcast (AVC-Intra, XAVC, DNxHD, IMX…) était
+# lisible par chemin mais n'apparaissait jamais dans le navigateur de fichiers du lecteur.
+MEDIA_EXTS = (".mxf", ".mov", ".mp4", ".mkv", ".avi", ".ts", ".mts", ".m2ts", ".m4v", ".webm",
+              ".mpg", ".mpeg", ".m2v", ".gxf", ".dv",
+              ".mp3", ".wav", ".aac", ".flac", ".m4a", ".ogg")
 
 def _list_files():
     """Liste les fichiers média sous MEDIA_ROOT (récursif), chemins relatifs + taille."""
@@ -797,6 +800,12 @@ def _teardown():
         try: p.set_state(Gst.State.NULL)
         except Exception: pass
 
+# Avance de décodage vidéo : ~0,5 s dans la file du feeder + ~0,25 s dans l'appsink. Assez pour
+# absorber la gigue d'un décodeur sur disque local ; borné, parce que chaque trame 1080 10 bits
+# 4:2:2 pèse 8 Mo et que la file tenait jusqu'ici 6 s (≈ 1,6 Gio à 50 i/s).
+_VQ_MAX = max(8, FPS // 2)
+_VSINK_MAX = max(4, FPS // 4)
+
 def _build_pipeline(uri):
     """uridecodebin → appsink vidéo (YUV au format shm) + UN appsink audio PAR PISTE (S24BE, canaux
     de la piste conservés). Les pads sont branchés à leur apparition (`pad-added`), pas par deux
@@ -821,7 +830,7 @@ def _build_pipeline(uri):
     pipeline.add(dec)
     vbin = Gst.parse_bin_from_description(
         "queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! %s ! "
-        "appsink name=vsink sync=false max-buffers=%d drop=false" % (vcaps, FPS * 2), True)
+        "appsink name=vsink sync=false max-buffers=%d drop=false" % (vcaps, _VSINK_MAX), True)
     pipeline.add(vbin)
     ctx = {{"pipeline": pipeline, "vsink": vbin.get_by_name("vsink"), "vbin": vbin,
             "video": False, "tracks": [], "ignored": []}}
@@ -1141,6 +1150,7 @@ def video_feeder():
     pending_m0 = 0.0                         # origine média à utiliser au prochain ancrage
     period = _PERIOD_NS                       # période nominale (métriques/catch-up)
     win_cnt = 0; win_t0 = _grid_now_ns(); win_max_gap = 0; last_w = win_t0
+    win_fresh = 0                            # trames NEUVES montrées dans la fenêtre (≠ écritures)
     while True:
         if bus_error.is_set():
             bus_error.clear()
@@ -1169,9 +1179,15 @@ def video_feeder():
             cue = state.get("cue")
         _set_playing(not paused)
         vsink = engine["vsink"]
-        # draine les trames décodées (non bloquant) dans vq
+        # Tire les trames décodées dans vq JUSQU'À _VQ_MAX, jamais au-delà : la contre-pression
+        # remonte au décodeur (appsink drop=false → il se bloque). Avant 0.24.1 on vidait tout et
+        # l'on jetait la plus ANCIENNE trame au-delà de 4 s d'avance — c'est-à-dire la PROCHAINE à
+        # afficher : un décodeur rapide (DNxHD, fichier local) remplissait la file en quelques
+        # secondes, puis l'image saccadait pendant que le compteur affichait la cadence pleine
+        # (il compte les écritures, pas les trames neuves). Et la mémoire frôlait la limite du
+        # conteneur : 1,95 Gio sur 2 en 1080p50 (mesuré 2026-10-10).
         if vsink is not None and not paused:
-            while True:
+            while len(vq) < _VQ_MAX:
                 s = vsink.emit("try-pull-sample", 0)
                 if s is None: break
                 b = _sample_bytes(s, V_FRAME_SIZE)
@@ -1183,7 +1199,6 @@ def video_feeder():
                     continue
                 p = _sample_pos_s(s)
                 vq.append((p if p is not None else cur_pos, b))
-                if len(vq) > FPS * 4: vq.popleft()
         # changement de vitesse → ré-ancrer proprement depuis la position courante
         if g0 is not None and abs(speed - anchored_speed) > 1e-3:
             g0 = None; pending_m0 = cur_pos
@@ -1195,7 +1210,7 @@ def video_feeder():
                 active = True
                 mt = m0 + speed * ((G - g0) / 1e9)
                 while vq and vq[0][0] <= mt + 1e-9:
-                    _, last_frame = vq.popleft()
+                    _, last_frame = vq.popleft(); win_fresh += 1
                 cur_pos = mt
                 if not vq:                    # plus de trame due → fin de flux ?
                     eos = False
@@ -1225,9 +1240,13 @@ def video_feeder():
             if not active: metrics["fps"] = 0.0
             if G - win_t0 >= 1_000_000_000:
                 metrics["fps"] = round(win_cnt * 1e9 / (G - win_t0), 1) if active else 0.0
+                # `fps` compte les ÉCRITURES (une par créneau, toujours) ; `fresh_fps` les images
+                # qui AVANCENT. En lecture à vitesse 1, les deux doivent coïncider : un écart = des
+                # trames répétées (décodeur en retard, file qui jetait…), invisible sur `fps` seul.
+                metrics["fresh_fps"] = round(win_fresh * 1e9 / (G - win_t0), 1) if active else 0.0
                 metrics["video_max_gap_ms"] = round(win_max_gap / 1e6, 1)
         if G - win_t0 >= 1_000_000_000:
-            win_cnt = 0; win_t0 = G; win_max_gap = 0
+            win_cnt = 0; win_t0 = G; win_max_gap = 0; win_fresh = 0
 
 
 def audio_feeder():
@@ -1421,7 +1440,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 pl_out.append(dict(it, duration=round(d, 2)))
             self._reply(200, {{
                 "file": s["file"], "loop": s["loop"], "paused": s["paused"],
-                "playing": m["playing"], "fps": m["fps"],
+                "playing": m["playing"], "fps": m["fps"], "fresh_fps": m.get("fresh_fps", 0.0),
                 "position": m.get("position", 0.0), "duration": m.get("duration", 0.0),
                 "speed": s["speed"], "eof": m.get("eof", False),
                 "in_point": s["in_point"], "out_point": s["out_point"],

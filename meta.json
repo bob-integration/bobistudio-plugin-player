@@ -1,7 +1,13 @@
 {
-  "version": "0.24.0",
+  "version": "0.24.1",
   "date": "2026-10-10",
   "changes": {
+    "Image FIGÉE en lecture, et .mxf invisible (0.24.1)": [
+      "★★ IMAGE FIGÉE : le décodeur (appsink sync=false) court devant l'horloge ; le feeder vidait tout dans une file plafonnée à 4 s en jetant la plus ANCIENNE trame — la PROCHAINE à afficher. Dès que la file était pleine (quelques secondes sur un DNxHD ou un fichier local), la trame due n'arrivait plus jamais : image figée jusqu'à la fin du fichier, pendant que `fps` affichait la cadence pleine (il compte les écritures). Mesuré au banc en 1080p50 : 0 trame neuve/s pendant 20 s. Défaut ANTÉRIEUR à 0.24.0. Correction : contre-pression (on cesse de tirer quand la file est pleine, le décodeur se bloque) ; après : 50 trames neuves/s sur 50.",
+      "Mémoire : avance de décodage bornée à ~0,75 s (file + appsink) au lieu de ~6 s : 0,4-0,6 Go au lieu de 1,2-1,3 Go en 1080p50 — le conteneur frôlait sa limite de 2 Gio.",
+      "Nouveau `fresh_fps` (:8080 et /state) : images qui AVANCENT par seconde, à comparer à `fps` (écritures). C'est lui qui a révélé le gel.",
+      "`.mxf` (et .mts, .m2ts, .gxf, .dv, .m2v) ajoutés au navigateur de fichiers : le conteneur broadcast par excellence était lisible par chemin mais jamais proposé."
+    ],
     "Toutes les pistes audio, routage réglable, cadence tenue (0.24.0)": [
       "★ CADENCE : la sortie tombait à la MOITIÉ de la cadence — 12,5 i/s en 1080p25 et 8,3 en 1080i25, mesuré au banc le 2026-10-10. Trois causes empilées : `next_index(lookahead=2)` puis sommeil jusqu'à l'échéance (cadence divisée par 2, même défaut qu'avsync/stills en août) ; en progressif, `open_grain()` sans index qui réservait un SECOND créneau par trame ; en entrelacé, l'éclatement en champs (quatre passes sur 8 Mo) qui coûtait 42-45 ms pour 40 de budget. Après : 25,0 i/s stables dans les deux balayages, écriture d'une trame entrelacée en 2 ms au lieu de 45.",
       "★ PISTES AUDIO : chaque piste du fichier est décodée (un appsink par piste, branché à son apparition). Avant, seule la 1re piste était branchée : un MXF à 16 pistes mono en perdait 15 sans un mot.",
