@@ -1,7 +1,14 @@
 {
-  "version": "0.25.1",
+  "version": "0.26.0",
   "date": "2026-10-10",
   "changes": {
+    "Moteur NATIF optionnel : boucle et playlist sans trame tenue (0.26.0)": [
+      "★ Nouveau réglage `engine` : « Python » (défaut, inchangé) ou « Natif » — l'élément GStreamer bobiplayout de l'image média ≥ 0.21 (Rust) porte le chemin temps réel. Repli automatique sur Python si l'élément est absent (dit au journal).",
+      "★ En natif : pipeline PERMANENT, un clip = une tête de lecture ; la tête suivante est PRÉPARÉE pendant que l'active joue (boucle de clip, boucle In/Out, item suivant de la playlist) et l'élément bascule à la trame près. Mesuré au banc, 1080p50 et 1080i25 : boucle d'un clip de 11 s et playlist de 3 clips de formats différents (DNxHD stéréo 1080p50 → AVC-I 16 pistes entrelacé → DNxHD) : 0 trame répétée. Le moteur Python tenait ~165 ms à chaque boucle et ~1 s à chaque changement de clip.",
+      "Toutes les commandes reprises : lecture, pause, cue, seek, pas à pas, vitesse, In/Out, actions de fin, routage / gain / mute / solo, TC clip et antenne (montant / décompte), OP-47. Mesuré : pause/reprise en 12-40 ms sans trame répétée, pas à pas exact, vitesse ×2 exacte, 0 à 1 créneau manqué sur tout le banc.",
+      "Les erreurs du pipeline GStreamer sont désormais JOURNALISÉES (le moteur Python ne lisait pas le bus).",
+      "Métriques en plus (natif) : `repeated_frames`, `deck_switches`, `armed`, `active_deck`, `engine`."
+    ],
     "Pause / reprise instantanées (0.25.1)": [
       "★★ REPRISE BLOQUÉE : mettre le pipeline en PAUSED provoquait un interblocage de préroll (file vidéo pleine → démuxeur bloqué → sinks audio jamais nourris) : état figé « playing → paused (async) ». Seule la 1re reprise semblait marcher, le temps de vider les trames d'avance ; ensuite plus aucune image neuve. Le pipeline n'est plus jamais mis en pause : la pause est tenue par la boucle-grille, le décodeur s'arrête par contre-pression.",
       "★ Chaque Play figeait la sortie ~1 s : `_genlock_snap` attendait `get_state(1 s)` DANS le thread de sortie, pour recaler une horloge de pipeline qui ne règle plus rien depuis les appsinks sync=false. Retiré.",

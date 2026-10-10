@@ -485,7 +485,7 @@ def _load_playlist(name):
         with state_lock:
             state["playlist"] = items
             state["pl_index"] = -1
-            state["_ant_frames"] = 0
+            state["_ant_frames"] = 0; _native_antenna_reset()
         threading.Thread(target=_probe_playlist_durations, daemon=True).start()
         return items, None
     except Exception as e:
@@ -915,6 +915,8 @@ def _seek_segment(pipeline, rate, start_s, stop_s):
 
 def restart():
     """(Re)construit le pipeline GStreamer depuis l'état courant et incrémente la génération."""
+    if NATIVE:
+        return _native_restart()
     with state_lock:
         f, loop, seek, speed = state["file"], state["loop"], state["seek"], state["speed"]
         ip, op = state["in_point"], state["out_point"]
@@ -1380,6 +1382,428 @@ def audio_feeder():
             next_deadline = ((nown // achunk_ns) + 1) * achunk_ns
 
 
+# ─── MOTEUR NATIF (élément GStreamer bobiplayout, cf. docs/chantiers/PLAYER_NATIF.md) ──────────
+# Activé par `engine = native` (repli automatique sur le moteur Python si l'élément manque).
+# Le chemin temps réel n'est plus en Python : un pipeline PERMANENT porte l'élément bobiplayout,
+# qui sort vidéo / audio / ANC sur la grille TAI. Ici on ne fait que le PILOTER :
+# - chaque chargement = une TÊTE de lecture (uridecodebin + conversions) branchée sur ses pads
+#   video_<tête> / audio_<tête>_<n>, mise à l'antenne puis retirée quand une autre la remplace ;
+# - la boucle et l'enchaînement de playlist sont PRÉPARÉS : la tête suivante est armée
+#   (`next-deck`) pendant que l'active joue, et l'élément bascule à la trame près ; l'état du
+#   player suit la bascule (_native_on_switch) ;
+# - un fil de synchronisation recopie l'état du player vers l'élément (pause, cue, vitesse,
+#   audio, TC antenne, OP-47) et ses compteurs vers les métriques.
+_engine_cfg = str(CONFIG.get("engine") or "python").strip().lower()
+NATIVE = _engine_cfg == "native" and Gst.ElementFactory.find("bobiplayout") is not None
+if _engine_cfg == "native" and not NATIVE:
+    log("engine=native demandé mais l'élément bobiplayout est absent de l'image : moteur Python", "warning")
+
+_nat = {{"pipe": None, "po": None, "decks": {{}}, "active": "", "armed": None, "seq": 0, "restarting": 0,
+        "eos_deck": None, "sig": None, "lock": threading.Lock()}}
+_NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1,"
+              "colorimetry=bt709" % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN))
+
+
+def _native_start():
+    """Pipeline permanent + élément + fil de synchronisation. Une fois, au démarrage."""
+    pipe = Gst.Pipeline.new("playout")
+    po = Gst.ElementFactory.make("bobiplayout", "po")
+    po.set_property("domain", bobimxl.DEFAULT_DOMAIN)
+    # Mêmes NOMS de flux que le moteur Python : un consommateur ne voit aucune différence.
+    po.set_property("video-flow-def", bobimxl.build_flow_def(
+        VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN, interlace=SCAN))
+    po.set_property("audio-flow-def", bobimxl.build_audio_flow_def(AUDIO_SHM, A_CHANNELS, A_SAMPLE_RATE))
+    po.set_property("anc1-flow-def", bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
+    po.set_property("anc2-flow-def", bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
+    opts = bobimxl._flow_options()
+    if opts:
+        po.set_property("writer-options", opts.decode() if isinstance(opts, bytes) else str(opts))
+    pipe.add(po)
+    if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+        log("moteur natif : le pipeline refuse de démarrer", "error")
+    _nat["pipe"], _nat["po"] = pipe, po
+    threading.Thread(target=_native_bus, daemon=True).start()
+    log("moteur NATIF : bobiplayout en service (%dx%d %d/%d %s, %s bits)" % (
+        WIDTH, HEIGHT, FPS_NUM, FPS_DEN, SCAN, BIT_DEPTH), "info")
+    _supervised(_native_sync)
+
+
+def _native_bus():
+    """Erreurs et avertissements du pipeline → journal (ils étaient perdus dans le moteur Python)."""
+    bus = _nat["pipe"].get_bus()
+    while True:
+        msg = bus.timed_pop_filtered(500 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.WARNING)
+        if msg is None:
+            continue
+        err, dbg = msg.parse_error() if msg.type == Gst.MessageType.ERROR else msg.parse_warning()
+        src = msg.src.get_name() if msg.src else "?"
+        _log_engine("%s (%s) : %s" % ("ERREUR" if msg.type == Gst.MessageType.ERROR else "avert.", src, err.message))
+        log("gstreamer %s [%s] : %s" % ("erreur" if msg.type == Gst.MessageType.ERROR else "avertissement",
+                                         src, err.message), "warning")
+
+
+def _native_add_deck(uri, seek, rate, stop_s):
+    """Crée une tête : uridecodebin → branches vers les pads de l'élément, puis seek si besoin.
+    Renvoie son nom, ou None si le fichier ne donne rien en 8 s. Bloquant : à appeler hors du
+    fil de synchronisation (et hors des verrous)."""
+    po, pipe = _nat["po"], _nat["pipe"]
+    with _nat["lock"]:
+        _nat["seq"] += 1
+        name = "D%d" % _nat["seq"]
+    dec = Gst.ElementFactory.make("uridecodebin", "dec_" + name)
+    dec.set_property("uri", uri)
+    info = {{"dec": dec, "bins": [], "pads": [], "video": False, "na": 0, "ready": threading.Event(),
+            "vsrc": None}}
+    _nat["decks"][name] = info
+
+    def _on_pad(_d, pad):
+        caps = pad.get_current_caps() or pad.query_caps(None)
+        st0 = caps.get_structure(0) if caps and caps.get_size() else None
+        kind = st0.get_name() if st0 else ""
+        try:
+            if kind.startswith("video/") and not info["video"]:
+                info["video"] = True
+                b = Gst.parse_bin_from_description(
+                    "queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! "
+                    "capsfilter caps=\"%s\"" % _NAT_VCAPS, True)
+                sp = po.request_pad_simple("video_" + name)
+                info["vsrc"] = b
+            elif kind.startswith("audio/"):
+                ok, ch = st0.get_int("channels")
+                b = Gst.parse_bin_from_description(
+                    "queue max-size-time=300000000 ! audioconvert ! audioresample ! capsfilter caps="
+                    "\"audio/x-raw,format=F32LE,rate=%d,layout=interleaved,channels=%d\"" % (
+                        A_SAMPLE_RATE, ch if ok and ch > 0 else 2), True)
+                sp = po.request_pad_simple("audio_%s_%d" % (name, info["na"]))
+                info["na"] += 1
+            else:
+                b = Gst.ElementFactory.make("fakesink", None)
+                b.set_property("sync", False); b.set_property("async", False)
+                sp = None
+            pipe.add(b)
+            b.sync_state_with_parent()
+            if sp is not None:
+                b.get_static_pad("src").link(sp)
+                info["pads"].append(sp)
+            pad.link(b.get_static_pad("sink"))
+            info["bins"].append(b)
+        except Exception as e:
+            _log_engine("tête %s : pad %s non branché (%s)" % (name, kind, e))
+
+    dec.connect("pad-added", _on_pad)
+    dec.connect("no-more-pads", lambda _d: info["ready"].set())
+    pipe.add(dec)
+    dec.sync_state_with_parent()
+    if not info["ready"].wait(8.0):
+        _log_engine("tête %s : aucune piste exposée en 8 s (%s)" % (name, uri))
+        _native_remove_deck(name)
+        return None
+    if info["vsrc"] is not None and (seek > 0 or abs(rate - 1.0) > 1e-6 or stop_s):
+        start = int(max(0.0, seek) * Gst.SECOND)
+        st_type, stop = ((Gst.SeekType.SET, int(stop_s * Gst.SECOND)) if stop_s and stop_s > seek
+                         else (Gst.SeekType.NONE, 0))
+        ev = Gst.Event.new_seek(float(rate), Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
+                                Gst.SeekType.SET, start, st_type, stop)
+        # Seek ENVOYÉ PAR LA BRANCHE VIDÉO : il remonte jusqu'au démuxeur, qui repositionne TOUTES
+        # les pistes de la tête (un uridecodebin n'a pas de puits interne à qui l'adresser).
+        if not info["vsrc"].get_static_pad("src").send_event(ev):
+            _log_engine("tête %s : seek refusé (%.2f s)" % (name, seek))
+    return name
+
+
+def _native_remove_deck(name):
+    info = _nat["decks"].pop(name, None)
+    if not info:
+        return
+    po, pipe = _nat["po"], _nat["pipe"]
+    for e in [info["dec"]] + info["bins"]:
+        try: e.set_state(Gst.State.NULL)
+        except Exception: pass
+    for sp in info["pads"]:
+        try:
+            peer = sp.get_peer()
+            if peer: peer.unlink(sp)
+            po.release_request_pad(sp)
+        except Exception:
+            pass
+    for e in [info["dec"]] + info["bins"]:
+        try: pipe.remove(e)
+        except Exception: pass
+
+
+def _native_drop_others(keep):
+    """Retire toutes les têtes sauf `keep` (en tâche de fond : un passage à NULL peut durer)."""
+    for n in list(_nat["decks"]):
+        if n not in keep:
+            threading.Thread(target=_native_remove_deck, args=(n,), daemon=True).start()
+
+
+def _native_deck_meta(name, path, in_s, out_s, idx):
+    """TC embarqué, fin du clip et durée après (décompte antenne) → l'élément."""
+    tcf = _probe_tc(path)
+    d = _dur_cached(path)
+    end = out_s if out_s else d
+    with state_lock:
+        after = _antenna_after_locked(idx)
+    _nat["po"].set_property("deck-meta", "%s|%d|%.4f|%.4f" % (name, tcf, end if end else -1.0, after))
+    return tcf
+
+
+def _antenna_after_locked(idx):
+    """Durée de ce qui SUIT l'item `idx` jusqu'à la cible du décompte (sous state_lock)."""
+    pl = state["playlist"]
+    if not pl or idx < 0:
+        return 0.0
+    target = state["antenna_tc"].get("target") or "playlist_end"
+    cur = pl[idx] if 0 <= idx < len(pl) else None
+    if target == "next_pause" and cur and cur.get("pause"):
+        return 0.0
+    rem = 0.0
+    for j in range(idx + 1, len(pl)):
+        it = pl[j]
+        d = _dur_cached(_resolve_path(it["file"]))
+        rem += max(0.0, (it.get("out") or d) - (it.get("in") or 0.0))
+        if target == "next_pause" and it.get("pause"):
+            break
+    return rem
+
+
+def _native_restart():
+    """Pendant natif de restart() : nouvelle tête à la position demandée, mise à l'antenne. La
+    sortie ne s'interrompt pas : l'élément tient la dernière image jusqu'à la 1re trame neuve."""
+    with state_lock:
+        f, seek, speed = state["file"], state["seek"], state["speed"]
+        ip, op, idx = state["in_point"], state["out_point"], state["pl_index"]
+        state["gen"] += 1
+        gen = state["gen"]
+        state["_base"] = float(seek or 0.0)
+    po = _nat["po"]
+    path = _resolve_path(f)
+    uri = _to_uri(path)
+    _nat["armed"] = None
+    _nat["sig"] = None
+    po.set_property("next-deck", "")
+    # Pendant la préparation de la nouvelle tête, le fil de synchronisation ne touche ni à la pause
+    # ni au cue : sinon il les appliquait à l'ANCIENNE tête (un pas à pas avançait d'une seule
+    # image, sur l'ancienne, et la nouvelle restait en pause sans montrer la sienne).
+    _nat["restarting"] += 1
+    try:
+        _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri)
+    finally:
+        _nat["restarting"] -= 1
+
+
+def _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri):
+    if not uri:
+        po.set_property("active-deck", "")
+        _native_drop_others(set())
+        engine["gen"] = gen
+        return
+    stop_s = op if (op is not None and (ip is None or op > (ip or 0))) else None
+    name = _native_add_deck(uri, float(seek or 0.0), _norm_speed(speed), stop_s)
+    if name is None:
+        engine["gen"] = gen
+        return
+    tcf = _native_deck_meta(name, path, ip, op, idx)
+    with state_lock:
+        state["_clip_tc"] = tcf
+    po.set_property("speed", float(_norm_speed(speed)))
+    po.set_property("active-deck", name)
+    _nat["active"] = name
+    _nat["eos_deck"] = None
+    _native_drop_others({{name}})
+    engine["gen"] = gen
+    with metrics_lock:
+        metrics["eof"] = False
+        metrics["position"] = float(seek or 0.0)
+        metrics["has_video"] = _nat["decks"].get(name, {{}}).get("video", False)
+    _update_source_format(f)
+    log("player restart (natif) gen=%d tête=%s file=%r seek=%s speed=%s" % (gen, name, f, seek, speed), "info")
+
+
+def _predict_next():
+    """Ce que fera la fin du clip courant, SANS rien modifier (miroir de _handle_eof) :
+    (fichier, in, out, idx, mises à jour d'état) — ou None si la fin fige / noircit / s'arrête."""
+    with state_lock:
+        if float(state["speed"]) != 1.0:
+            return None
+        pl = list(state["playlist"]); idx = state["pl_index"]
+        cur = pl[idx] if 0 <= idx < len(pl) else None
+        ip, op = state["in_point"], state["out_point"]
+        same = lambda: (state["file"], ip, op, idx, {{"seek": ip or 0.0, "paused": False}})
+        if cur and cur.get("loop"):
+            return (cur["file"], cur.get("in"), cur.get("out"), idx, {{"seek": cur.get("in") or 0.0, "paused": False}})
+        if idx >= 0 and state["pl_auto"] and pl and cur and cur.get("pause"):
+            return None
+        if idx >= 0 and state["pl_auto"] and pl:
+            nxt = idx + 1
+            if nxt >= len(pl):
+                nxt = 0 if state["pl_loop"] else None
+            if nxt is not None:
+                it = pl[nxt]
+                return (it["file"], it.get("in"), it.get("out"), nxt,
+                        {{"pl_index": nxt, "file": it["file"], "in_point": it.get("in"),
+                         "out_point": it.get("out"), "seek": it.get("in") or 0.0, "paused": False}})
+            return same() if state["end_action"] == "loop" else None
+        if ip is not None and op is not None and state["range_loop"]:
+            return same()
+        if state["loop"] and idx < 0 and op is None:
+            return same()
+        return same() if state["end_action"] == "loop" else None
+
+
+def _predict_sig():
+    """Empreinte de ce dont dépend la prédiction : si elle change, la tête armée est périmée."""
+    with state_lock:
+        pl = state["playlist"]
+        return (state["file"], state["pl_index"], tuple((i.get("file"), i.get("in"), i.get("out"),
+                i.get("loop"), i.get("pause")) for i in pl), state["pl_auto"], state["pl_loop"],
+                state["loop"], state["range_loop"], state["in_point"], state["out_point"],
+                state["end_action"], float(state["speed"]))
+
+
+def _native_arm():
+    """Prépare la tête qui prendra l'antenne à la fin du clip courant (en tâche de fond)."""
+    pred = _predict_next()
+    sig = _predict_sig()
+    _nat["sig"] = sig
+    if not pred:
+        return
+    f, ip, op, idx, updates = pred
+    path = _resolve_path(f)
+    uri = _to_uri(path)
+    if not uri:
+        return
+    stop_s = op if (op is not None and (ip is None or op > (ip or 0))) else None
+    name = _native_add_deck(uri, float(ip or 0.0), 1.0, stop_s)
+    if name is None:
+        return
+    if _nat["sig"] != sig or _nat["armed"] is not None:
+        _native_remove_deck(name)            # l'état a bougé pendant la préparation
+        return
+    tcf = _native_deck_meta(name, path, ip, op, idx)
+    _nat["armed"] = {{"name": name, "updates": updates, "tc": tcf, "file": f}}
+    _nat["po"].set_property("next-deck", name)
+    log("tête %s armée : %s (in %s, out %s)" % (name, os.path.basename(f), ip, op), "debug")
+
+
+def _native_on_switch(newname):
+    """L'élément a mis la tête ARMÉE à l'antenne : l'état du player suit, sans restart()."""
+    armed = _nat["armed"]
+    _nat["armed"] = None
+    _nat["sig"] = None
+    old = _nat["active"]
+    _nat["active"] = newname
+    _nat["eos_deck"] = None
+    if armed and armed["name"] == newname:
+        with state_lock:
+            state.update(armed["updates"])
+            state["gen"] += 1
+            state["_base"] = float(armed["updates"].get("seek") or 0.0)
+            state["_clip_tc"] = armed["tc"]
+            gen = state["gen"]; f = state["file"]
+        engine["gen"] = gen
+        with metrics_lock:
+            metrics["eof"] = False
+            metrics["has_video"] = _nat["decks"].get(newname, {{}}).get("video", False)
+        _update_source_format(f)
+        log("bascule sans trou → tête %s (%s)" % (newname, os.path.basename(f)), "info")
+    if old and old != newname:
+        threading.Thread(target=_native_remove_deck, args=(old,), daemon=True).start()
+
+
+def _native_sync():
+    """État du player → élément ; compteurs de l'élément → métriques ; fin de clip ; armement."""
+    po = _nat["po"]
+    sent = {{}}
+    def _set(k, v):
+        if sent.get(k) != v:
+            po.set_property(k, v)
+            sent[k] = v
+    arming = [False]
+    last_extra_t = 0.0
+    while True:
+        time.sleep(0.01)
+        with state_lock:
+            paused, cue, speed = state["paused"], state.get("cue"), float(state["speed"])
+            ea = state["end_action"]
+            au = state["audio"]
+            route = ",".join(str(int(x)) for x in au.get("route") or [])
+            gains = ",".join("%.3f" % float(x) for x in au.get("gain") or [])
+            mute = ",".join("1" if x else "0" for x in au.get("mute") or [])
+            solo = ",".join("1" if x else "0" for x in au.get("solo") or [])
+            amode = state["antenna_tc"].get("mode") or "up"
+        with metrics_lock:
+            eof = metrics.get("eof", False)
+        _set("audio-route", route); _set("audio-gains", gains)
+        _set("audio-mute", mute); _set("audio-solo", solo)
+        _set("antenna-mode", amode)
+        _set("hold-black", bool(ea == "black" and eof))
+        if _nat["restarting"]:
+            pass
+        elif cue:
+            if not sent.get("_cue"):
+                po.set_property("paused", False); sent["paused"] = False
+                po.set_property("cue", True); sent["_cue"] = True
+            elif not po.get_property("cue"):
+                # L'élément a montré l'image puis s'est mis en pause tout seul : l'état suit.
+                with state_lock:
+                    state["cue"] = False; state["paused"] = True
+                sent["_cue"] = False; sent["paused"] = True
+        else:
+            sent["_cue"] = False
+            _set("paused", bool(paused))
+        if time.time() - last_extra_t > 0.5:          # OP-47 : texte modifiable à chaud
+            last_extra_t = time.time()
+            op47 = _op47_paquet()
+            extra = "[]" if op47 is None else json.dumps([{{"did": op47["did"], "sdid": op47["sdid"],
+                    "line": op47["line"], "hori": op47["hori"], "udw": bytes(op47["udw"]).hex()}}])
+            _set("anc-extra", extra)
+        # Compteurs de l'élément → métriques (mêmes clés que le moteur Python).
+        tracks = [int(x) for x in (po.get_property("audio-tracks") or "").split(",") if x.strip()]
+        with metrics_lock:
+            metrics["position"] = round(po.get_property("position"), 3)
+            metrics["playing"] = po.get_property("playing")
+            metrics["fps"] = round(po.get_property("fps"), 1)
+            metrics["fresh_fps"] = round(po.get_property("fresh-fps"), 1)
+            metrics["slots_missed"] = po.get_property("slots-missed")
+            metrics["repeated_frames"] = po.get_property("repeated-frames")
+            metrics["deck_switches"] = po.get_property("deck-switches")
+            metrics["levels"] = [float(x) for x in (po.get_property("audio-levels") or "").split(",") if x]
+            metrics["audio_tracks"] = tracks
+            metrics["engine"] = "native"
+            metrics["armed"] = (_nat["armed"] or {{}}).get("name")
+            metrics["active_deck"] = _nat["active"]
+            metrics["decks"] = sorted(_nat["decks"])
+        engine["atracks"] = [{{"sink": None, "ch": c}} for c in tracks]
+        # Bascule faite par l'élément vers la tête armée.
+        act = po.get_property("active-deck")
+        if act and act != _nat["active"]:
+            _native_on_switch(act)
+        # Fin de clip SANS tête armée prête : l'action de fin classique (_handle_eof).
+        if po.get_property("eos") and _nat["active"] and _nat["eos_deck"] != _nat["active"] \
+                and _nat["armed"] is None:
+            _nat["eos_deck"] = _nat["active"]
+            threading.Thread(target=_handle_eof, args=(engine["gen"],), daemon=True).start()
+        # Armement : la tête suivante se prépare pendant que l'active joue.
+        if _nat["active"] and not arming[0] and not _nat["restarting"] and abs(speed - 1.0) < 1e-6:
+            if _nat["armed"] is not None and _predict_sig() != _nat["sig"]:
+                stale = _nat["armed"]["name"]; _nat["armed"] = None; _nat["sig"] = None
+                po.set_property("next-deck", "")
+                threading.Thread(target=_native_remove_deck, args=(stale,), daemon=True).start()
+            if _nat["armed"] is None and _nat["sig"] != _predict_sig():
+                arming[0] = True
+                def _job():
+                    try: _native_arm()
+                    finally: arming[0] = False
+                threading.Thread(target=_job, daemon=True).start()
+
+
+def _native_antenna_reset():
+    if NATIVE and _nat["po"] is not None:
+        _nat["po"].set_property("antenna-reset", True)
+
+
 def _audio_sources():
     """Canaux SOURCE du clip courant, numérotés 1..N : piste 1 d'abord. Libellé « P3 » pour une
     piste mono, « P2.1 » pour le 1er canal d'une piste multicanal."""
@@ -1614,7 +2038,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             items = [it for it in items if it["file"]]
             with state_lock:
                 state["playlist"] = items
-                state["_ant_frames"] = 0
+                state["_ant_frames"] = 0; _native_antenna_reset()
                 if state["pl_index"] >= len(items):
                     state["pl_index"] = -1
             threading.Thread(target=_probe_playlist_durations, daemon=True).start()
@@ -1719,7 +2143,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                     tg = str(body.get("target") or "playlist_end")
                     state["antenna_tc"]["target"] = tg if tg in ("playlist_end", "next_pause") else "playlist_end"
                 if body.get("reset"):
-                    state["_ant_frames"] = 0
+                    state["_ant_frames"] = 0; _native_antenna_reset()
             self._reply(200, {{"ok": True, "antenna_tc": state["antenna_tc"]}})
         elif path == "/audio":
             with state_lock:
@@ -1789,8 +2213,11 @@ def _supervised(fn):
 
 if _GENLOCK_OFF_ASKED:
     log("config genlock=off ignorée : le mode non genlocké est retiré depuis 0.24.0", "warning")
-_supervised(video_feeder)
-_supervised(audio_feeder)
+if NATIVE:
+    _native_start()
+else:
+    _supervised(video_feeder)
+    _supervised(audio_feeder)
 
 if state["playlist"]:
     threading.Thread(target=_probe_playlist_durations, daemon=True).start()
