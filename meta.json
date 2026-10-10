@@ -1,7 +1,12 @@
 {
-  "version": "0.24.1",
+  "version": "0.25.0",
   "date": "2026-10-10",
   "changes": {
+    "Timecodes ANC sur la trame, boucle par seek (0.25.0)": [
+      "★ TC ANC (anc_1 TC clip, anc_2 TC antenne) écrits PAR LA BOUCLE VIDÉO, au même index et au même tick que la trame : têtes des trois flux strictement égales (vérifié au banc). Avant, un thread à part cadencé sur time.time() indexait par son propre open_grain() — index dérivant de la grille vidéo, position relue avec retard, compteur antenne incrémenté par tour de SA boucle.",
+      "Boucle sur le MÊME fichier (loop clip, boucle In/Out, loop d'item de playlist, fin = boucle) : seek FLUSH dans le pipeline existant au lieu de le reconstruire. Trou au point de boucle ramené d'environ 1 s à 165 ms (≈ 8 trames tenues en 1080p50, mesuré sur un MXF à 16 pistes). Repli automatique sur la reconstruction si le seek est refusé.",
+      "Limite connue : une boucle PARFAITEMENT continue demanderait les seeks « segment » GStreamer (pas d'EOS, enchaînement sans flush) et un ré-ancrage de l'horloge de présentation à chaque tour — non fait."
+    ],
     "Image FIGÉE en lecture, et .mxf invisible (0.24.1)": [
       "★★ IMAGE FIGÉE : le décodeur (appsink sync=false) court devant l'horloge ; le feeder vidait tout dans une file plafonnée à 4 s en jetant la plus ANCIENNE trame — la PROCHAINE à afficher. Dès que la file était pleine (quelques secondes sur un DNxHD ou un fichier local), la trame due n'arrivait plus jamais : image figée jusqu'à la fin du fichier, pendant que `fps` affichait la cadence pleine (il compte les écritures). Mesuré au banc en 1080p50 : 0 trame neuve/s pendant 20 s. Défaut ANTÉRIEUR à 0.24.0. Correction : contre-pression (on cesse de tirer quand la file est pleine, le décodeur se bloque) ; après : 50 trames neuves/s sur 50.",
       "Mémoire : avance de décodage bornée à ~0,75 s (file + appsink) au lieu de ~6 s : 0,4-0,6 Go au lieu de 1,2-1,3 Go en 1080p50 — le conteneur frôlait sa limite de 2 Gio.",

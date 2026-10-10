@@ -614,10 +614,11 @@ def _atc_slot(h, m, s, fr, df=0):
         paquets.append(op)
     return bobimxl.anc_pack_rfc8331(paquets)
 
-def _write_anc(w, slot_bytes):
-    """Écrit un grain ANC (data MXL, video/smpte291) — payload RFC 8331 (cf. _atc_slot)."""
+def _write_anc(w, slot_bytes, index):
+    """Écrit un grain ANC (data MXL, video/smpte291) — payload RFC 8331 (cf. _atc_slot) — à
+    l'index de TRAME `index`, celui de la trame vidéo qu'il accompagne."""
     try:
-        _i, gi, dv = w.open_grain()
+        _i, gi, dv = w.open_grain(index=index)
         src = np.asarray(slot_bytes, dtype=np.uint8)
         n = min(src.size, dv.size)
         dv[:n] = src[:n]
@@ -988,6 +989,40 @@ def restart():
                         (" · ignoré : " + ", ".join(ctx["ignored"])) if ctx["ignored"] else ""), "info")
 
 
+def _rewind():
+    """Boucle sur le MÊME média : seek FLUSH au point de départ courant (state['seek']) dans le
+    pipeline en place, nouvelle génération (les feeders vident leurs files et se ré-ancrent).
+    False si pas de pipeline ou seek refusé → l'appelant reconstruit."""
+    with engine_lock:
+        p = engine["pipeline"]
+    if p is None:
+        return False
+    with state_lock:
+        seek, speed = float(state["seek"] or 0.0), state["speed"]
+        ip, op = state["in_point"], state["out_point"]
+        state["gen"] += 1
+        gen = state["gen"]
+        state["_base"] = seek
+    stop_s = op if (op is not None and (ip is None or op > (ip or 0))) else None
+    start = int(max(0.0, seek) * Gst.SECOND)
+    stop_type, stop = (Gst.SeekType.SET, int(stop_s * Gst.SECOND)) if (stop_s and stop_s > seek) \
+        else (Gst.SeekType.NONE, 0)
+    try:
+        ok = p.seek(float(_norm_speed(speed)), Gst.Format.TIME,
+                    Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
+                    Gst.SeekType.SET, start, stop_type, stop)
+    except Exception as e:
+        _log_engine("rewind seek failed: %s" % e); ok = False
+    if not ok:
+        return False
+    with engine_lock:
+        engine["gen"] = gen
+    with metrics_lock:
+        metrics["eof"] = False; metrics["position"] = seek
+    log("boucle gen=%d : retour à %.2f s (seek, sans reconstruire)" % (gen, seek), "debug")
+    return True
+
+
 def _set_playing(want):
     """Met le pipeline en PLAYING/PAUSED selon l'état pause (idempotent)."""
     with engine_lock:
@@ -1016,7 +1051,7 @@ def _handle_eof(gen):
             # loop par clip : reboucle ce clip (sur son point In) au lieu d'enchaîner.
             state["seek"] = cur_item.get("in") or 0.0
             state["paused"] = False
-            action = "restart"
+            action = "rewind"
         elif idx >= 0 and state["pl_auto"] and pl and cur_item and cur_item.get("pause"):
             # Pause fin de clip : freeze sur la dernière image sans avancer
             state["paused"] = True
@@ -1038,23 +1073,29 @@ def _handle_eof(gen):
         elif state["in_point"] is not None and state["out_point"] is not None and state["range_loop"]:
             state["seek"] = state["in_point"] or 0.0
             state["paused"] = False
-            action = "restart"
+            action = "rewind"
         elif state["loop"] and idx < 0 and state["out_point"] is None:
             # clip seul en lecture bouclée : on relit depuis le point In (ou 0).
             state["seek"] = state["in_point"] or 0.0
             state["paused"] = False
-            action = "restart"
+            action = "rewind"
         else:
             action = state["end_action"]
         if action == "loop":
             state["seek"] = (state["in_point"] or 0.0)
             state["paused"] = False
-            action = "restart"
+            action = "rewind"
     with metrics_lock:
         metrics["eof"] = True
         metrics["playing"] = False
         metrics["fps"] = 0.0
-    if action == "restart":
+    if action == "rewind":
+        # Même fichier : on revient au point In DANS le pipeline existant. Le reconstruire coûtait
+        # ~1 s d'image tenue à chaque tour (mesuré sur un clip de 5,9 s à 16 pistes) — un clip
+        # court bouclé se figeait à chaque boucle. Repli sur la reconstruction si le seek échoue.
+        if not _rewind():
+            restart()
+    elif action == "restart":
         restart()
     # freeze : ne rien faire (le feeder tient la dernière image, paused implicite)
     # black  : le feeder écrit une image noire (flag lu via metrics["eof"] + end_action)
@@ -1141,6 +1182,10 @@ def video_feeder():
     shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN,
                          interlace=SCAN,   # genlock : index TAI sur la grille
                          **_SLICE_KW)
+    try:
+        anc = _open_anc_writers()
+    except Exception as e:
+        anc = None; log("flux ANC (TC) indisponibles : %s" % e, "warning")
     idx = 1
     last_frame = EMPTY_FRAME
     vq = collections.deque()                 # (pts_s, bytes) trames décodées en avance
@@ -1160,6 +1205,11 @@ def video_feeder():
             shm = bobimxl.Writer(inst, VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH,
                                  FPS_NUM, FPS_DEN, interlace=SCAN,
                                  **_SLICE_KW)
+            for _w in (anc or ()):
+                try: _w.close()
+                except Exception: pass
+            try: anc = _open_anc_writers()
+            except Exception: anc = None
         # Coordonnée ET échéance viennent du point unique (bobimxl). `lookahead=1` et JAMAIS plus
         # pour le motif « allouer puis dormir jusqu'à l'échéance » : on consomme l'avance EN
         # DORMANT, donc chaque tour repart d'une grille déjà avancée de L — la cadence est DIVISÉE
@@ -1229,6 +1279,7 @@ def video_feeder():
             with metrics_lock: eof = metrics["eof"]
             frame = EMPTY_FRAME if (ea == "black" and (eof or last_frame is EMPTY_FRAME)) else last_frame
         _write_video(shm, frame, kf, ts=G); idx += 1   # entrelacé : base champ = index TAI de trame
+        _write_tc(anc, kf, active, cur_pos)
         # métriques (fenêtre ~1 s sur la grille)
         gap = G - last_w; last_w = G
         if gap > win_max_gap: win_max_gap = gap
@@ -1345,39 +1396,34 @@ def _audio_sources():
     return out
 
 
-def anc_feeder():
-    """Produit deux shm ANC cadencés à FPS : anc_0 = TC clip (TC embarqué + position, sinon
-    free-run 0) ; anc_1 = TC Antenne playlist (ascendant : frames jouées ; décompte : restant
-    jusqu'à la fin de playlist ou la prochaine pause). Suit la position (PTS) du moteur."""
+def _open_anc_writers():
     w0 = bobimxl.Writer(inst, ANC0_SHM, 0, 0, flow_def=bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
     w1 = bobimxl.Writer(inst, ANC1_SHM, 0, 0, flow_def=bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
-    interval = 1.0 / FPS
-    nxt = time.time()
-    while True:
-        if bus_error.is_set():
-            time.sleep(0.2)
-        with metrics_lock:
-            pos = float(metrics.get("position") or 0.0); playing = bool(metrics.get("playing"))
-        with state_lock:
-            base = int(state.get("_clip_tc") or 0)
-            mode = state["antenna_tc"].get("mode") or "up"
-            if playing and mode == "up":
-                state["_ant_frames"] = int(state.get("_ant_frames") or 0) + 1
-            ant_up = int(state.get("_ant_frames") or 0)
-            down_s = _antenna_down_seconds_locked(pos) if mode == "down" else 0.0
-        # anc_0 : TC clip
-        h, m, s, fr = _frames_to_tc(base + int(round(pos * FPS)))
-        _write_anc(w0, _atc_slot(h, m, s, fr))
-        # anc_1 : TC Antenne
-        ant_frames = ant_up if mode == "up" else int(round(down_s * FPS))
-        h, m, s, fr = _frames_to_tc(ant_frames)
-        _write_anc(w1, _atc_slot(h, m, s, fr))
-        nxt += interval
-        d = nxt - time.time()
-        if d < -interval:
-            nxt = time.time()      # gros retard → recale
-            d = 0.0
-        time.sleep(max(0.0, min(d, interval)))
+    return w0, w1
+
+
+def _write_tc(anc, kf, active, pos):
+    """Les deux flux ANC (2110-40) de la trame kf, écrits PAR LA BOUCLE VIDÉO au même index et au
+    même tick que la trame : anc_1 = TC clip (TC embarqué + position de LA trame affichée, sinon
+    free-run depuis 0) ; anc_2 = TC Antenne (ascendant : trames jouées ; décompte : restant jusqu'à
+    la fin de playlist ou la prochaine pause).
+    Jusqu'en 0.24.1 un thread à part les cadençait sur `time.time()` et les indexait par son
+    propre `open_grain()` : ses index dérivaient de la grille de la vidéo, il relisait la position
+    publiée avec un retard variable, et son compteur antenne s'incrémentait par tour de SA boucle —
+    un retard ou une rafale faussait le TC. Ici le TC décrit exactement l'image qu'il accompagne."""
+    if anc is None:
+        return
+    with state_lock:
+        base = int(state.get("_clip_tc") or 0)
+        mode = state["antenna_tc"].get("mode") or "up"
+        if active and mode == "up":
+            state["_ant_frames"] = int(state.get("_ant_frames") or 0) + 1
+        ant_up = int(state.get("_ant_frames") or 0)
+        down_s = _antenna_down_seconds_locked(pos) if mode == "down" else 0.0
+    h, m, s_, fr = _frames_to_tc(base + int(round(pos * FPS)))
+    _write_anc(anc[0], _atc_slot(h, m, s_, fr), kf)
+    h, m, s_, fr = _frames_to_tc(ant_up if mode == "up" else int(round(down_s * FPS)))
+    _write_anc(anc[1], _atc_slot(h, m, s_, fr), kf)
 
 
 # ─── scrub thumbnail (binaire JPEG via le proxy plugin) ───────────────────────
@@ -1749,7 +1795,6 @@ if _GENLOCK_OFF_ASKED:
     log("config genlock=off ignorée : le mode non genlocké est retiré depuis 0.24.0", "warning")
 _supervised(video_feeder)
 _supervised(audio_feeder)
-_supervised(anc_feeder)
 
 if state["playlist"]:
     threading.Thread(target=_probe_playlist_durations, daemon=True).start()
