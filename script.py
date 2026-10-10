@@ -36,10 +36,38 @@ try:
 except Exception:
     _np = None
 
+# Arènes malloc BORNÉES (mesuré 2026-10-11, player natif dans sa limite de 2 Go) : chaque fil de
+# streaming GStreamer (démuxeur, décodeur et ses fils, une file par piste, deux têtes) prend sa
+# propre arène glibc, et la mémoire libérée par l'une ne sert pas aux autres. Avant tout fil.
+try:
+    import ctypes as _ct
+    _ct.CDLL("libc.so.6").mallopt(-8, 2)   # M_ARENA_MAX
+except Exception:
+    pass
+
 import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst, GLib
 Gst.init(None)
+
+
+def _decoder_threads():
+    """Fils d'un décodeur libav : les cœurs RÉELLEMENT alloués au conteneur, bornés à 4. En
+    automatique, chaque fil tient ses propres trames de référence — mesuré 2026-10-11 sur AVC-Intra
+    1080 : 342 Mo par tête en auto contre 158 Mo à 2 fils, et le player en tient deux à la fois."""
+    try:
+        return max(1, min(4, len(os.sched_getaffinity(0))))
+    except Exception:
+        return 2
+
+
+def _cap_decoder_threads(_bin, _sub, el):
+    f = el.get_factory()
+    if f and f.get_name().startswith("avdec_"):
+        try:
+            el.set_property("max-threads", _decoder_threads())
+        except Exception:
+            pass
 
 CONFIG         = {config}            # dict injected at deploy
 HOSTNAME       = "{hostname}"
@@ -828,6 +856,7 @@ def _build_pipeline(uri):
     pipeline = Gst.Pipeline.new("player")
     dec = Gst.ElementFactory.make("uridecodebin", "dec")
     dec.set_property("uri", uri)          # set_property : sûr pour les chemins à espaces
+    dec.connect("deep-element-added", _cap_decoder_threads)
     pipeline.add(dec)
     vbin = Gst.parse_bin_from_description(
         "queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! %s ! "
@@ -1419,6 +1448,7 @@ def _native_start():
     if opts:
         po.set_property("writer-options", opts.decode() if isinstance(opts, bytes) else str(opts))
     pipe.add(po)
+    pipe.get_bus().set_sync_handler(_native_stream_status)
     if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
         log("moteur natif : le pipeline refuse de démarrer", "error")
     _nat["pipe"], _nat["po"] = pipe, po
@@ -1426,6 +1456,26 @@ def _native_start():
     log("moteur NATIF : bobiplayout en service (%dx%d %d/%d %s, %s bits)" % (
         WIDTH, HEIGHT, FPS_NUM, FPS_DEN, SCAN, BIT_DEPTH), "info")
     _supervised(_native_sync)
+
+
+# Priorité des fils de DÉCODAGE abaissée : la grille de sortie (fil Rust de l'élément, hors
+# GstTask) doit passer devant eux. Une tête qui s'ouvre lance démuxeur, décodeur et une file
+# par piste sur les quelques cœurs du conteneur, et la grille, privée de CPU, sautait un
+# créneau (0 à 2 par chargement, mesuré 2026-10-11 sur 3 cœurs). Abaisser est permis sans
+# privilège, relever ne l'est pas — d'où ce sens-là. Les fils internes de libav, créés par le
+# fil de streaming du décodeur, héritent de sa priorité.
+_STREAM_NICE = 5
+
+
+def _native_stream_status(_bus, msg):
+    if msg.type == Gst.MessageType.STREAM_STATUS:
+        try:
+            kind, _owner = msg.parse_stream_status()
+            if kind == Gst.StreamStatusType.ENTER:     # posté DEPUIS le fil qui démarre
+                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), _STREAM_NICE)
+        except Exception:
+            pass
+    return Gst.BusSyncReply.PASS
 
 
 def _native_bus():
@@ -1452,6 +1502,7 @@ def _native_add_deck(uri, seek, rate, stop_s):
         name = "D%d" % _nat["seq"]
     dec = Gst.ElementFactory.make("uridecodebin", "dec_" + name)
     dec.set_property("uri", uri)
+    dec.connect("deep-element-added", _cap_decoder_threads)
     info = {{"dec": dec, "bins": [], "pads": [], "video": False, "na": 0, "ready": threading.Event(),
             "vsrc": None}}
     _nat["decks"][name] = info
@@ -1490,8 +1541,12 @@ def _native_add_deck(uri, seek, rate, stop_s):
         except Exception as e:
             _log_engine("tête %s : pad %s non branché (%s)" % (name, kind, e))
 
-    dec.connect("pad-added", _on_pad)
-    dec.connect("no-more-pads", lambda _d: info["ready"].set())
+    # Identifiants gardés pour DÉCONNECTER au retrait : la fermeture `_on_pad` tient `info`, qui
+    # tient `dec` — un cycle qui passe par le côté C (fermeture GObject), donc invisible au
+    # ramasse-miettes Python. Sans déconnexion, chaque tête retirée restait en mémoire avec son
+    # décodeur et ses files (mesuré 2026-10-11 : +120 à +220 Mo par chargement, OOM à 2 Go).
+    info["hids"] = [dec.connect("pad-added", _on_pad),
+                    dec.connect("no-more-pads", lambda _d: info["ready"].set())]
     pipe.add(dec)
     dec.sync_state_with_parent()
     if not info["ready"].wait(8.0):
@@ -1516,19 +1571,32 @@ def _native_remove_deck(name):
     if not info:
         return
     po, pipe = _nat["po"], _nat["pipe"]
+    # Pads RELÂCHÉS AVANT le passage à NULL, jamais après : le fil de streaming de la tête est
+    # le plus souvent BLOQUÉ dans l'élément (file pleine → contre-pression), et passer à NULL
+    # attend ce fil. Le relâchement, lui, marque la tête retirée et le réveille (Flushing).
+    # Dans l'ordre inverse le retrait se figeait pour toujours — la tête restait dans le
+    # pipeline avec décodeur et files (mesuré 2026-10-11 : +6 à +36 éléments et +150 Mo par
+    # chargement, OOM du conteneur à 2 Go au 4e fichier). Pas de unlink explicite : une file
+    # dont le pad aval disparaît rend Flushing, alors qu'un pad délié poste une ERREUR.
+    for sp in info["pads"]:
+        try: po.release_request_pad(sp)
+        except Exception: pass
     for e in [info["dec"]] + info["bins"]:
         try: e.set_state(Gst.State.NULL)
         except Exception: pass
-    for sp in info["pads"]:
-        try:
-            peer = sp.get_peer()
-            if peer: peer.unlink(sp)
-            po.release_request_pad(sp)
-        except Exception:
-            pass
     for e in [info["dec"]] + info["bins"]:
         try: pipe.remove(e)
         except Exception: pass
+    for h in info.get("hids", []):
+        try: info["dec"].disconnect(h)
+        except Exception: pass
+    try:
+        log("tête %s retirée : réf. décodeur=%d branches=%s" % (
+            name, info["dec"].__grefcount__, [b.__grefcount__ for b in info["bins"]]), "debug")
+        info["dec"].weak_ref(lambda n=name: log("tête %s finalisée" % n, "debug"))
+    except Exception as e:
+        _log_engine("diag tête %s : %s" % (name, e))
+    info.clear()
 
 
 def _native_drop_others(keep):
@@ -1775,6 +1843,9 @@ def _native_sync():
             metrics["armed"] = (_nat["armed"] or {{}}).get("name")
             metrics["active_deck"] = _nat["active"]
             metrics["decks"] = sorted(_nat["decks"])
+            # Éléments du pipeline : doit rester ≈ constant au fil des chargements (une tête
+            # retirée qui y resterait garderait décodeur et files en mémoire).
+            metrics["pipeline_children"] = _nat["pipe"].get_children_count()
         engine["atracks"] = [{{"sink": None, "ch": c}} for c in tracks]
         # Bascule faite par l'élément vers la tête armée.
         act = po.get_property("active-deck")

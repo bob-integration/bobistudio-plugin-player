@@ -1,7 +1,13 @@
 {
-  "version": "0.26.0",
-  "date": "2026-10-10",
+  "version": "0.26.1",
+  "date": "2026-10-11",
   "changes": {
+    "Moteur natif : fuite mémoire et créneaux manqués au chargement (0.26.1)": [
+      "★★ FUITE : chaque tête retirée restait dans le pipeline avec son décodeur et ses files — le retrait passait à NULL AVANT de relâcher les pads, or le fil de streaming était bloqué dans l'élément (file pleine) et NULL l'attend. Mesuré dans un vrai conteneur (limite 2 Go) : +150 Mo par fichier chargé, conteneur tué par l'OOM au 4e. Pads relâchés d'abord : mémoire stable (~600-800 Mo avec deux têtes), chaque tête retirée est finalisée. Invisible en banc de développement (pas de limite mémoire).",
+      "Fils de décodage libav bornés aux cœurs du conteneur (≤ 4) au lieu de l'automatique : 342 → 158 Mo par tête AVC-Intra 1080. Arènes malloc bornées à 2.",
+      "★ Fils de décodage en priorité abaissée (nice 5) : la grille de sortie passe devant à l'ouverture d'une tête. Créneaux manqués sur les 6 chargements du banc : 4 → 0 à 1.",
+      "Métrique `pipeline_children` (natif) : doit rester ≈ constante au fil des chargements."
+    ],
     "Moteur NATIF optionnel : boucle et playlist sans trame tenue (0.26.0)": [
       "★ Nouveau réglage `engine` : « Python » (défaut, inchangé) ou « Natif » — l'élément GStreamer bobiplayout de l'image média ≥ 0.21 (Rust) porte le chemin temps réel. Repli automatique sur Python si l'élément est absent (dit au journal).",
       "★ En natif : pipeline PERMANENT, un clip = une tête de lecture ; la tête suivante est PRÉPARÉE pendant que l'active joue (boucle de clip, boucle In/Out, item suivant de la playlist) et l'élément bascule à la trame près. Mesuré au banc, 1080p50 et 1080i25 : boucle d'un clip de 11 s et playlist de 3 clips de formats différents (DNxHD stéréo 1080p50 → AVC-I 16 pistes entrelacé → DNxHD) : 0 trame répétée. Le moteur Python tenait ~165 ms à chaque boucle et ~1 s à chaque changement de clip.",
