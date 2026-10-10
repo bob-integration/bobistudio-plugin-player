@@ -123,7 +123,7 @@ FPS        = max(1, round(FPS_NUM / FPS_DEN))     # entier (TC, affichage, fenê
 _gl = CONFIG.get("genlock", True)
 _GENLOCK_OFF_ASKED = not (_gl if isinstance(_gl, bool) else str(_gl).strip().lower() in ("1", "true", "yes", "on"))
 GENLOCK = True
-GENLOCK_PHASE_MS = float(CONFIG.get("genlock_phase_ms") or 0.0)
+GENLOCK_PHASE_MS = float(CONFIG.get("genlock_phase_ms") or 0.0)   # SANS EFFET depuis 0.25.1 (cf. _genlock_snap retiré) : la phase est celle de la grille TAI
 
 # ─── shm formats (must match the MXL pipeline exactly) ───────────────────────
 CHROMA = str(CONFIG.get("chroma") or "422")
@@ -880,8 +880,8 @@ def _build_pipeline(uri):
 
     dec.connect("pad-added", _on_pad)
     dec.connect("no-more-pads", _no_more_pads)
-    # Horloge pipeline = REALTIME (CLOCK_REALTIME, disciplinée PTP par phc2sys). La PHASE est
-    # alignée sur la grille epoch par _genlock_snap() après PLAYING.
+    # Horloge pipeline = REALTIME. Sans effet sur la sortie (appsinks sync=false, cadence = grille
+    # du video_feeder) ; gardée pour que les éléments qui datent (logs, QoS) parlent l'heure du nœud.
     try:
         clk = Gst.SystemClock.obtain()
         clk.set_property("clock-type", Gst.ClockType.REALTIME)
@@ -891,32 +891,12 @@ def _build_pipeline(uri):
     return ctx
 
 
-def _genlock_snap(pipeline):
-    """Aligne la PHASE de sortie sur la grille epoch : snappe le base_time (posé par GStreamer au
-    passage PLAYING) sur le point de grille `≡ phase (mod période)` immédiatement inférieur. Comme
-    les running-times des trames sont des multiples de la période, toutes les émissions tombent
-    alors sur `k*période (+ phase)` depuis l'epoch = frontières de trame PTP. Décalage ≤ 1 période
-    (≤40 ms @25), une seule fois ; le régime permanent est parfaitement genlocké. Idempotent :
-    re-snappe à chaque PLAYING (spawn initial ET reprise après pause)."""
-    if not GENLOCK:
-        return
-    period = Gst.SECOND // FPS                        # ns/trame (exact pour FPS entier : 40 ms @25)
-    if period <= 0:
-        return
-    phase = int(GENLOCK_PHASE_MS * 1e6) % period
-    try:
-        # IMPORTANT : set_state(PLAYING) est ASYNCHRONE → le base_time du passage en PLAYING n'est
-        # posé qu'à la fin de la transition. On l'attend (get_state) avant de lire/snapper, sinon on
-        # snappe une valeur obsolète et la vraie transition repose ensuite un base non aligné.
-        pipeline.get_state(Gst.SECOND)
-        base = pipeline.get_base_time()
-        if base == Gst.CLOCK_TIME_NONE:
-            return
-        off = (base - phase) % period                # 0..période-1 : avance le planning de `off`
-        if off:
-            pipeline.set_base_time(base - off)
-    except Exception as e:
-        _log_engine("genlock snap failed: %s" % e)
+# `_genlock_snap` (recalage du base_time du pipeline sur la grille) est RETIRÉ en 0.25.1. Il
+# datait des appsinks sync=true, quand l'horloge du pipeline cadençait la sortie. Depuis que la
+# sortie est cadencée par la boucle-grille (appsinks sync=false), l'horloge du pipeline ne règle
+# plus RIEN — et le recalage commençait par `get_state(1 s)` DANS le thread de sortie : à chaque
+# Play, la sortie restait figée ~1 s (50 créneaux manqués à 50 i/s, parfois pas de reprise sous
+# 3 s ; mesuré au banc le 2026-10-10).
 
 def _seek_segment(pipeline, rate, start_s, stop_s):
     """Seek FLUSH+ACCURATE : démarre à start_s, borne à stop_s (out_point) si défini, applique
@@ -970,7 +950,6 @@ def restart():
         engine["gen"] = gen; engine["playing"] = not paused
     if not paused:
         pipeline.set_state(Gst.State.PLAYING)
-        _genlock_snap(pipeline)            # aligne la phase sur la grille epoch après PLAYING
     with metrics_lock:
         metrics["eof"] = False
         metrics["position"] = float(seek or 0.0)
@@ -1024,16 +1003,24 @@ def _rewind():
 
 
 def _set_playing(want):
-    """Met le pipeline en PLAYING/PAUSED selon l'état pause (idempotent)."""
+    """Passe le pipeline en PLAYING quand on (re)joue — et ne le met JAMAIS en pause.
+
+    La pause est tenue par la boucle-grille (même image répétée, horloge de présentation coupée) ;
+    le décodeur, lui, s'arrête de lui-même par contre-pression dès que les files sont pleines, et
+    repart quand on les vide. Mettre le pipeline en PAUSED provoquait un INTERBLOCAGE de préroll :
+    chaque sink doit recevoir un tampon pour atteindre PAUSED, or la file vidéo pleine bloquait le
+    démuxeur, qui ne pouvait plus nourrir les sinks audio — état figé en « playing → paused
+    (async) », plus aucune trame, et chaque Play suivant restait sans effet (mesuré au banc le
+    2026-10-10 : seule la 1re reprise « marchait », le temps de vider les 24 trames d'avance)."""
+    if not want:
+        return
     with engine_lock:
         p = engine["pipeline"]
-        if p is None or engine["playing"] == want:
+        if p is None or engine["playing"]:
             return
-        engine["playing"] = want
+        engine["playing"] = True
     try:
-        p.set_state(Gst.State.PLAYING if want else Gst.State.PAUSED)
-        if want:
-            _genlock_snap(p)               # re-cale la phase sur la grille epoch à la reprise
+        p.set_state(Gst.State.PLAYING)
     except Exception:
         pass
 
@@ -1196,6 +1183,10 @@ def video_feeder():
     period = _PERIOD_NS                       # période nominale (métriques/catch-up)
     win_cnt = 0; win_t0 = _grid_now_ns(); win_max_gap = 0; last_w = win_t0
     win_fresh = 0                            # trames NEUVES montrées dans la fenêtre (≠ écritures)
+    # Créneaux de grille MANQUÉS, comptés par l'écrivain lui-même (écart d'index entre deux
+    # trames) : un tour de boucle qui déborde ne se voit sur aucun autre compteur. Cumulé, publié
+    # sur :8080 et /state (`slots_missed`).
+    last_kf = None; missed = 0
     while True:
         if bus_error.is_set():
             bus_error.clear()
@@ -1217,6 +1208,10 @@ def video_feeder():
         # déborde d'un créneau de plus), mesuré au banc le 2026-10-10 ; même défaut qu'avsync et
         # stills, corrigés le 2026-08-02. Le rattrapage d'un creux d'ordonnancement est inclus.
         kf = shm.next_index(lookahead=1)
+        if last_kf is not None and kf > last_kf + 1:
+            missed += kf - last_kf - 1
+            with metrics_lock: metrics["slots_missed"] = missed
+        last_kf = kf
         G = shm.index_time_ns(kf)
         _grid_sleep_until(G)
         if engine["gen"] != cur_gen:          # (re)spawn → ré-ancrage depuis le seek
@@ -1487,6 +1482,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{
                 "file": s["file"], "loop": s["loop"], "paused": s["paused"],
                 "playing": m["playing"], "fps": m["fps"], "fresh_fps": m.get("fresh_fps", 0.0),
+                "slots_missed": m.get("slots_missed", 0),
                 "position": m.get("position", 0.0), "duration": m.get("duration", 0.0),
                 "speed": s["speed"], "eof": m.get("eof", False),
                 "in_point": s["in_point"], "out_point": s["out_point"],

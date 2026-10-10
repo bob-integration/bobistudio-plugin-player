@@ -1,7 +1,13 @@
 {
-  "version": "0.25.0",
+  "version": "0.25.1",
   "date": "2026-10-10",
   "changes": {
+    "Pause / reprise instantanées (0.25.1)": [
+      "★★ REPRISE BLOQUÉE : mettre le pipeline en PAUSED provoquait un interblocage de préroll (file vidéo pleine → démuxeur bloqué → sinks audio jamais nourris) : état figé « playing → paused (async) ». Seule la 1re reprise semblait marcher, le temps de vider les trames d'avance ; ensuite plus aucune image neuve. Le pipeline n'est plus jamais mis en pause : la pause est tenue par la boucle-grille, le décodeur s'arrête par contre-pression.",
+      "★ Chaque Play figeait la sortie ~1 s : `_genlock_snap` attendait `get_state(1 s)` DANS le thread de sortie, pour recaler une horloge de pipeline qui ne règle plus rien depuis les appsinks sync=false. Retiré.",
+      "Mesuré au banc (10 cycles × 6 cas, 1080p50 et 1080i25) : pause effective en 7-44 ms, reprise en 18-52 ms (≈ une trame), aucun blocage. Reste 1 à 6 créneaux manqués sur 10 reprises à 50 i/s en AVC-Intra (à creuser).",
+      "`slots_missed` sur :8080 et /state : créneaux de grille manqués, comptés par l'écrivain. `genlock_phase_ms` est désormais sans effet."
+    ],
     "Timecodes ANC sur la trame, boucle par seek (0.25.0)": [
       "★ TC ANC (anc_1 TC clip, anc_2 TC antenne) écrits PAR LA BOUCLE VIDÉO, au même index et au même tick que la trame : têtes des trois flux strictement égales (vérifié au banc). Avant, un thread à part cadencé sur time.time() indexait par son propre open_grain() — index dérivant de la grille vidéo, position relue avec retard, compteur antenne incrémenté par tour de SA boucle.",
       "Boucle sur le MÊME fichier (loop clip, boucle In/Out, loop d'item de playlist, fin = boucle) : seek FLUSH dans le pipeline existant au lieu de le reconstruire. Trou au point de boucle ramené d'environ 1 s à 165 ms (≈ 8 trames tenues en 1080p50, mesuré sur un MXF à 16 pistes). Repli automatique sur la reconstruction si le seek est refusé.",
