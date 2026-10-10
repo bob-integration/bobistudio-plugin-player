@@ -61,6 +61,19 @@ def _decoder_threads():
         return 2
 
 
+def _vconvert():
+    """Conversion + mise à l'échelle sur PLUSIEURS fils : à un seul (défaut GStreamer), elles ne
+    tiennent pas 20 ms par image en UHD — mesuré 2026-10-11, 2160p50 : 31 images neuves/s en
+    DNxHR HQX et 22/s pour un 1080p remonté en UHD, le décodeur loin de saturer ses cœurs."""
+    # Un cœur LAISSÉ à la grille de sortie : avec autant de fils que de cœurs, la conversion
+    # prenait tout et la grille sautait des créneaux (46 en 12 s en UHD, mesuré 2026-10-11).
+    try:
+        n = max(1, min(4, len(os.sched_getaffinity(0)) - 1))
+    except Exception:
+        n = 2
+    return "videoconvert n-threads=%d ! videoscale n-threads=%d" % (n, n)
+
+
 def _cap_decoder_threads(_bin, _sub, el):
     f = el.get_factory()
     if f and f.get_name().startswith("avdec_"):
@@ -859,8 +872,8 @@ def _build_pipeline(uri):
     dec.connect("deep-element-added", _cap_decoder_threads)
     pipeline.add(dec)
     vbin = Gst.parse_bin_from_description(
-        "queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! %s ! "
-        "appsink name=vsink sync=false max-buffers=%d drop=false" % (vcaps, _VSINK_MAX), True)
+        "queue max-size-time=300000000 ! %s ! videorate ! %s ! "
+        "appsink name=vsink sync=false max-buffers=%d drop=false" % (_vconvert(), vcaps, _VSINK_MAX), True)
     pipeline.add(vbin)
     ctx = {{"pipeline": pipeline, "vsink": vbin.get_by_name("vsink"), "vbin": vbin,
             "video": False, "tracks": [], "ignored": []}}
@@ -1433,6 +1446,19 @@ _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-as
               "colorimetry=bt709" % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN))
 
 
+# File de trames décodées PAR TÊTE dans l'élément, bornée en OCTETS et pas seulement en trames.
+# Une demi-seconde est confortable en HD (25 × 4 Mo), ruineuse en UHD (25 × 16,6 Mo = 415 Mo par
+# tête, deux têtes) : mesuré 2026-10-11, un player UHD atteignait sa limite de 2 Go et le
+# décodeur AVC 4:2:2 n'y sortait plus une image. Plancher de 6 trames : la gigue d'un décodeur.
+_NAT_QUEUE_BYTES = 128 << 20
+
+
+def _native_queue_frames():
+    samples = WIDTH * HEIGHT * {{"420": 1.5, "422": 2.0, "444": 3.0}}.get(CHROMA, 2.0)
+    frame = samples * (2 if BIT_DEPTH > 8 else 1)
+    return int(max(6, min(max(4, FPS_NUM // max(1, FPS_DEN) // 2), _NAT_QUEUE_BYTES // frame)))
+
+
 def _native_start():
     """Pipeline permanent + élément + fil de synchronisation. Une fois, au démarrage."""
     pipe = Gst.Pipeline.new("playout")
@@ -1447,6 +1473,7 @@ def _native_start():
     opts = bobimxl._flow_options()
     if opts:
         po.set_property("writer-options", opts.decode() if isinstance(opts, bytes) else str(opts))
+    po.set_property("queue-frames", _native_queue_frames())
     pipe.add(po)
     pipe.get_bus().set_sync_handler(_native_stream_status)
     if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
@@ -1504,7 +1531,7 @@ def _native_add_deck(uri, seek, rate, stop_s):
     dec.set_property("uri", uri)
     dec.connect("deep-element-added", _cap_decoder_threads)
     info = {{"dec": dec, "bins": [], "pads": [], "video": False, "na": 0, "ready": threading.Event(),
-            "vsrc": None}}
+            "vsrc": None, "built": threading.Event()}}
     _nat["decks"][name] = info
 
     def _on_pad(_d, pad):
@@ -1515,8 +1542,8 @@ def _native_add_deck(uri, seek, rate, stop_s):
             if kind.startswith("video/") and not info["video"]:
                 info["video"] = True
                 b = Gst.parse_bin_from_description(
-                    "queue max-size-time=300000000 ! videoconvert ! videoscale ! videorate ! "
-                    "capsfilter caps=\"%s\"" % _NAT_VCAPS, True)
+                    "queue max-size-time=300000000 ! %s ! videorate ! "
+                    "capsfilter caps=\"%s\"" % (_vconvert(), _NAT_VCAPS), True)
                 sp = po.request_pad_simple("video_" + name)
                 info["vsrc"] = b
             elif kind.startswith("audio/"):
@@ -1549,7 +1576,9 @@ def _native_add_deck(uri, seek, rate, stop_s):
                     dec.connect("no-more-pads", lambda _d: info["ready"].set())]
     pipe.add(dec)
     dec.sync_state_with_parent()
-    if not info["ready"].wait(8.0):
+    ok = info["ready"].wait(8.0)
+    info["built"].set()
+    if not ok:
         _log_engine("tête %s : aucune piste exposée en 8 s (%s)" % (name, uri))
         _native_remove_deck(name)
         return None
@@ -1570,6 +1599,10 @@ def _native_remove_deck(name):
     info = _nat["decks"].pop(name, None)
     if not info:
         return
+    # Une tête PRÉPARÉE (armée) peut être retirée pendant sa construction — changement de fichier
+    # pendant qu'elle s'ouvre. Passer à NULL pendant que l'ajout la fait monter en PLAYING laissait
+    # le décodeur en PAUSED au moment de sa destruction (GStreamer-CRITICAL, vu en UHD).
+    info["built"].wait(10.0)
     po, pipe = _nat["po"], _nat["pipe"]
     # Pads RELÂCHÉS AVANT le passage à NULL, jamais après : le fil de streaming de la tête est
     # le plus souvent BLOQUÉ dans l'élément (file pleine → contre-pression), et passer à NULL

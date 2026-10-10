@@ -1,7 +1,14 @@
 {
-  "version": "0.26.1",
+  "version": "0.26.2",
   "date": "2026-10-11",
   "changes": {
+    "Moteur natif : UHD — file bornée en octets, conversion multi-fils (0.26.2)": [
+      "File de trames de l'élément bornée en OCTETS (128 Mo, plancher 6 trames) : 25 trames UHD pesaient 415 Mo par tête, et un player UHD atteignait sa limite de 2 Go.",
+      "Conversion et mise à l'échelle sur plusieurs fils (cœurs du conteneur − 1, un cœur laissé à la grille), pour les deux moteurs : à un seul fil, l'UHD plafonnait à 31 images neuves/s (DNxHR HQX) et 22/s pour un 1080p remonté en UHD ; mesuré ensuite 49-50/s.",
+      "Une tête retirée PENDANT sa construction (changement de fichier pendant qu'une tête armée s'ouvre) attend la fin de l'ajout avant le passage à NULL — sinon décodeur détruit en PAUSED (GStreamer-CRITICAL).",
+      "⚠ UHD 2160p50 PAS ENCORE TENU : la grille saute encore 6 à 39 créneaux par 12 s (0 trame répétée) ; et un décodeur AVC 4:2:2 10 bits UHD pèse ~800 Mo à lui seul — deux têtes ne tiennent pas dans le profil de 2 Go. Cf. docs/chantiers/PLAYER_NATIF.md.",
+      "Mesuré en 1080p50 dans un vrai conteneur (3 cœurs, 2 Go) : banc API complet sans aucun créneau manqué ni trame répétée, pic mémoire 715 Mo."
+    ],
     "Moteur natif : fuite mémoire et créneaux manqués au chargement (0.26.1)": [
       "★★ FUITE : chaque tête retirée restait dans le pipeline avec son décodeur et ses files — le retrait passait à NULL AVANT de relâcher les pads, or le fil de streaming était bloqué dans l'élément (file pleine) et NULL l'attend. Mesuré dans un vrai conteneur (limite 2 Go) : +150 Mo par fichier chargé, conteneur tué par l'OOM au 4e. Pads relâchés d'abord : mémoire stable (~600-800 Mo avec deux têtes), chaque tête retirée est finalisée. Invisible en banc de développement (pas de limite mémoire).",
       "Fils de décodage libav bornés aux cœurs du conteneur (≤ 4) au lieu de l'automatique : 342 → 158 Mo par tête AVC-Intra 1080. Arènes malloc bornées à 2.",
