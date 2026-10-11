@@ -1,7 +1,11 @@
 {
-  "version": "0.30.0",
+  "version": "0.30.1",
   "date": "2026-10-11",
   "changes": {
+    "Source HD/UHD sans colorimétrie déclarée : plus de conversion sur une supposition (0.30.1)": [
+      "Une source qui ne déclare PAS sa colorimétrie était devinée par GStreamer d'après sa hauteur : BT.601 en SD, BT.709 en HD, BT.2020 au-delà de 1080 lignes — et convertie vers la sortie BT.709. En UHD, cette conversion sur simple supposition changeait les couleurs d'une source très probablement BT.709, et coûtait du CPU. Règle (décision du 2026-10-11) : une source HD/UHD NON DÉCLARÉE est tenue pour être déjà dans la colorimétrie de sortie — aucune conversion ; une source SD non déclarée reste supposée BT.601 et convertie (c'est juste).",
+      "Mesuré (AVC-Intra 4:2:2 UHD sans colorimétrie, 3 cœurs) : 50 images neuves/s, 0 manqué, 1,85 cœur ; sortie identique au pixel près à la réduction de référence. Seek en pause vérifié exact en HD et UHD."
+    ],
     "★ UHD : 0,5 à 1,9 cœur de moins, tenu sur 4 cœurs (0.30.0)": [
       "★ Source 10/12 bits vers la sortie 8 bits (défaut du pipeline) : la chaîne laisse passer le 10 bits jusqu'à l'élément bobiplayout (image média ≥ 0.25), qui le réduit lui-même, au lieu de videoconvert. Sans l'élément qui sait le faire, chaîne d'avant.",
       "★ Colorimétrie : une source qui déclare DÉJÀ la matrice BT.709 en plage limitée ou inconnue (« 0:3:0:0 »…) garde sa colorimétrie dans la chaîne — imposer « bt709 » à la lettre faisait refaire à videoconvert une conversion complète et neutre (1 cœur en DNxHR UHD, 31 images/s). Les autres (BT.601, BT.2020, plage pleine, absente) restent converties.",

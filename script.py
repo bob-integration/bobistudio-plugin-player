@@ -935,6 +935,16 @@ def _nat_vcaps_for(st0):
     (mesuré le 2026-10-11, sortie identique au pixel près). Toute autre source (BT.601, BT.2020,
     plage pleine, colorimétrie absente) reste convertie vers ce que le flowDef annonce."""
     c = st0.get_string("colorimetry") if st0 is not None and st0.has_field("colorimetry") else None
+    if c is None and st0 is not None and _GST_COLORIMETRY == "bt709":
+        # Colorimétrie NON DÉCLARÉE par la source : GStreamer la DEVINE d'après la hauteur —
+        # BT.601 en SD, BT.709 en HD, BT.2020 au-delà de 1080 lignes. En SD, la deviner BT.601 et
+        # convertir vers la sortie est juste ; en UHD, BT.2020 n'est qu'une supposition, et
+        # convertir changeait les couleurs d'une source très probablement BT.709 (et coûtait la
+        # conversion). Règle : une source HD/UHD non déclarée est tenue pour être DÉJÀ dans la
+        # colorimétrie de sortie — aucune conversion (décision du 2026-10-11, réversible ici).
+        ok, h = st0.get_int("height")
+        if ok and h >= 720:
+            return _NAT_VCAPS.replace(",colorimetry=%s" % _GST_COLORIMETRY, "")
     keep = False
     if c and _GST_COLORIMETRY == "bt709":
         if c == "bt709":
