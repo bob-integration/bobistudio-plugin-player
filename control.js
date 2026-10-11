@@ -316,6 +316,11 @@ window.MXLPlugins["player"] = {
     }
     async function addToPlaylist(f){
       if(!f){ toast('Indiquez un fichier','warning'); return; }
+      if(f.startsWith('ext:')){            // fichier réseau : copié sur le nœud, PUIS ajouté
+        const r = await (await api('/pl_add',{file:f})).json().catch(()=>({}));
+        if(r && r.ok===false){ toast(r.error||'Erreur','error'); return; }
+        toast(T('plugin.player.net_copy_then_add','Copie locale en cours, ajout à la playlist à la fin'),'info'); return;
+      }
       const a=plModel(); a.push({file:f,in:null,out:null,loop:false,pause:false});
       await api('/playlist',{files:a}); toast(T('plugin.player.added','Ajouté : ')+baseName(f),'info'); setTimeout(refresh,250);
     }
@@ -329,8 +334,40 @@ window.MXLPlugins["player"] = {
     // ── actions ─────────────────────────────────────────────────────────
     async function load(f){
       if(!f){ toast('Indiquez un fichier','warning'); return; }
+      if(f.startsWith('ext:')){            // fichier réseau : copié sur le nœud, PUIS chargé
+        const r = await (await api('/file',{file:f})).json().catch(()=>({}));
+        if(r && r.ok===false){ toast(r.error||'Erreur','error'); return; }
+        toast(T('plugin.player.net_copy_then_play','Copie locale en cours, lecture à la fin'),'info'); setTimeout(refresh,500); return;
+      }
       await api('/file',{file:f}); toast(T('plugin.player.playing_prefix','Lecture : ')+f,'info'); setTimeout(refresh,500);
     }
+
+    // ── serveur réseau : navigation dossier par dossier ─────────────────
+    let netPath = '';
+    async function loadNet(path){
+      try{
+        const r = await api('/browse?path=' + encodeURIComponent(path||''));
+        const d = await r.json();
+        const box = $('.plb-net');
+        if(!d.available){ box.hidden = true; return; }
+        box.hidden = false;
+        if(d.error){ toast(d.error,'error'); return; }
+        netPath = d.path || '';
+        $('.plb-net-path').textContent = '/' + netPath;
+        const sel = $('.plb-net-list'); sel.innerHTML = '';
+        const add = (v, t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; sel.appendChild(o); };
+        add('', T('plugin.player.net_pick','— choisir —') + ` (${(d.dirs||[]).length} 📁, ${(d.files||[]).length} 🎞)`);
+        if(netPath) add('dir:..', '⬆ ..');
+        (d.dirs||[]).forEach(n=> add('dir:'+n, '📁 '+n));
+        (d.files||[]).forEach(f=> add('file:'+f.name, `🎞 ${f.name} (${fmtSize(f.size)})`));
+      }catch(e){ /* pas de serveur réseau sur ce conteneur */ }
+    }
+    $('.plb-net-list').onchange = (e)=>{
+      const v = e.target.value; if(!v) return;
+      if(v === 'dir:..'){ loadNet(netPath.split('/').slice(0,-1).join('/')); return; }
+      if(v.startsWith('dir:')){ loadNet((netPath ? netPath + '/' : '') + v.slice(4)); return; }
+      $('.plb-file').value = 'ext:' + (netPath ? netPath + '/' : '') + v.slice(5);
+    };
     $('.plb-load').onclick    = ()=> load($('.plb-file').value.trim());
     $('.plb-add').onclick     = ()=> addToPlaylist($('.plb-file').value.trim() || $('.plb-files').value);
     $('.plb-refresh').onclick = ()=> loadFiles();
@@ -526,6 +563,14 @@ window.MXLPlugins["player"] = {
       $('.plb-b-speed').textContent = (s.speed||1)+'×';
       const gapEl=$('.plb-b-gap');
       if(s.video_max_gap_ms){ gapEl.hidden=false; gapEl.textContent='gap '+s.video_max_gap_ms+'ms'; } else gapEl.hidden=true;
+      // copie réseau en cours / faite / en échec
+      const cp = s.ext_copy || {}, cpEl = $('.plb-net-copy');
+      if(cpEl){
+        if(cp.state === 'copie' && cp.total) cpEl.textContent = T('plugin.player.net_copying','Copie : {p} % de {n}')
+          .replace('{p}', Math.floor(100 * cp.done / cp.total)).replace('{n}', (cp.src||'').split('/').pop());
+        else if(cp.state === 'erreur') cpEl.textContent = '⚠ ' + (cp.error || '');
+        else cpEl.textContent = '';
+      }
       const recEl=$('.plb-b-rec');
       recEl.hidden = !s.recording_source;
       $('.plb-live').hidden = !s.recording_source;
@@ -593,6 +638,7 @@ window.MXLPlugins["player"] = {
 
     buildMeters();
     loadFiles();
+    loadNet('');
     refresh();
     this._cleanup = ()=>{ clearTimeout(_timer); clearInterval(_vu);
       if(_tcRaf){ cancelAnimationFrame(_tcRaf); _tcRaf=null; }

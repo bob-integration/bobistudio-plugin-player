@@ -448,6 +448,120 @@ def _load_playlist(name):
         return None, str(e)
 
 
+# ─── SERVEUR RÉSEAU : partages montés sous /mnt/ext (service storage) ───────────────────────────
+# Décision du 2026-10-10 : on NAVIGUE dans un partage, on n'y LIT jamais. Charger un fichier
+# réseau = le COPIER d'abord sur le volume média du nœud (« Copies réseau/<partage>/<chemin> »),
+# puis lire la copie — une lecture directe sur SMB tiendrait la cadence d'antenne à la merci du
+# réseau et du serveur. Une copie déjà faite et identique (taille, date) est réutilisée. Une seule
+# copie à la fois ; sa progression est publiée dans /state (`ext_copy`). Chemin réseau côté API :
+# « ext:<partage>/<chemin> ».
+EXT_ROOT = "/mnt/ext"
+EXT_PREFIX = "ext:"
+EXT_COPY_DIR = os.path.join(MEDIA_ROOT, "Copies réseau")
+_EXT_MARGIN = 2 << 30                  # espace laissé libre sur le volume média après une copie
+_ext_lock = threading.Lock()
+_ext = {{"state": "", "src": "", "dst": "", "done": 0, "total": 0, "error": "", "t0": 0.0}}
+
+
+def _ext_abs(rel):
+    """Chemin absolu sous EXT_ROOT, ou None s'il en sort (`..`, lien…)."""
+    rel = (rel or "").strip().lstrip("/")
+    full = os.path.realpath(os.path.join(EXT_ROOT, rel))
+    root = os.path.realpath(EXT_ROOT)
+    return full if (full == root or full.startswith(root + os.sep)) else None
+
+
+def _ext_browse(rel):
+    """Un niveau d'un partage : dossiers et fichiers médias (pas de parcours récursif — un
+    partage compte des milliers de fichiers, et chaque niveau traverse le réseau)."""
+    full = _ext_abs(rel)
+    if full is None or not os.path.isdir(full):
+        return None
+    dirs, files = [], []
+    try:
+        for e in sorted(os.scandir(full), key=lambda x: x.name.lower()):
+            if e.name.startswith("."):
+                continue
+            try:
+                if e.is_dir():
+                    dirs.append(e.name)
+                elif e.name.lower().endswith(MEDIA_EXTS):
+                    files.append({{"name": e.name, "size": e.stat().st_size}})
+            except OSError:
+                continue
+    except OSError as ex:
+        return {{"error": str(ex), "dirs": [], "files": []}}
+    return {{"dirs": dirs, "files": files}}
+
+
+def _ext_fetch(rel, on_done):
+    """Copie locale du fichier réseau `rel`, puis on_done(<chemin relatif à MEDIA_ROOT>). Renvoie
+    (True, "") si la copie démarre (ou est déjà faite), (False, raison) sinon."""
+    src = _ext_abs(rel)
+    if src is None or not os.path.isfile(src):
+        return False, "fichier réseau introuvable : %s" % rel
+    rel_clean = os.path.relpath(src, os.path.realpath(EXT_ROOT))
+    dst = os.path.join(EXT_COPY_DIR, rel_clean)
+    local_rel = os.path.relpath(dst, MEDIA_ROOT)
+    try:
+        st = os.stat(src)
+    except OSError as e:
+        return False, "lecture impossible : %s" % e
+    try:
+        d = os.stat(dst)
+        if d.st_size == st.st_size and d.st_mtime >= st.st_mtime - 1:
+            log("copie réseau déjà présente : %s" % local_rel, "info")
+            on_done(local_rel)
+            return True, ""
+    except OSError:
+        pass
+    with _ext_lock:
+        if _ext["state"] == "copie":
+            if _ext["src"] == rel_clean:
+                return True, ""                      # déjà en cours : rien à relancer
+            return False, "une copie réseau est déjà en cours (%s)" % _ext["src"]
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            vfs = os.statvfs(os.path.dirname(dst))
+            free = vfs.f_bavail * vfs.f_frsize
+        except OSError as e:
+            return False, "volume média inaccessible : %s" % e
+        if free < st.st_size + _EXT_MARGIN:
+            return False, "place insuffisante sur le volume média : %.1f Go libres pour %.1f Go à copier" % (
+                free / 1e9, st.st_size / 1e9)
+        _ext.update(state="copie", src=rel_clean, dst=local_rel, done=0, total=st.st_size, error="", t0=time.time())
+
+    def _run():
+        part = dst + ".part"
+        try:
+            with open(src, "rb") as fi, open(part, "wb") as fo:
+                while True:
+                    b = fi.read(8 << 20)
+                    if not b:
+                        break
+                    fo.write(b)
+                    with _ext_lock:
+                        _ext["done"] += len(b)
+            os.utime(part, (st.st_atime, st.st_mtime))
+            os.replace(part, dst)
+            dt = time.time() - _ext["t0"]
+            log("copie réseau faite : %s (%.1f Go en %.0f s, %.0f Mo/s)" % (
+                local_rel, st.st_size / 1e9, dt, st.st_size / 1e6 / max(dt, 0.001)), "info")
+            with _ext_lock:
+                _ext["state"] = "faite"
+            on_done(local_rel)
+        except Exception as e:                       # noqa: BLE001
+            log("copie réseau ÉCHOUÉE : %s — %s" % (rel_clean, e), "error")
+            with _ext_lock:
+                _ext.update(state="erreur", error=str(e))
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    threading.Thread(target=_run, daemon=True, name="copie-reseau").start()
+    return True, ""
+
+
 def _resolve_path(f):
     """A local path under MEDIA_ROOT, an absolute path, or an http(s):// URL."""
     f = (f or "").strip()
@@ -1705,6 +1819,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "source": m.get("source"),
                 "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
+                "ext_copy": {{k: v for k, v in _ext.items() if k != "t0"}},
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
                 # Lecture en différé d'un fichier en cours d'enregistrement : `duration` croît,
                 # `behind_live_s` = retard sur ce qui est déjà écrit (conditions de macro).
@@ -1725,6 +1840,15 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{"sources": srcs, "route": route, "outputs": A_CHANNELS, "items": items}})
         elif path == "/files":
             self._reply(200, {{"files": _list_files(), "media_root": MEDIA_ROOT}})
+        elif path == "/browse":
+            # Serveur réseau, UN niveau : ?path=<partage>/<dossier>
+            rel = ((self._qs().get("path") or [""])[0] or "").strip()
+            if not os.path.isdir(EXT_ROOT):
+                self._reply(200, {{"available": False, "path": "", "dirs": [], "files": []}}); return
+            r = _ext_browse(rel)
+            if r is None:
+                self._reply(404, {{"available": True, "error": "dossier introuvable", "path": rel}}); return
+            self._reply(200, dict(r, available=True, path=rel.strip("/")))
         elif path == "/lists":
             self._reply(200, {{"lists": _list_playlists(), "dir": PLAYLIST_DIR}})
         elif path == "/thumb":
@@ -1780,6 +1904,17 @@ class ControlHandler(BaseHTTPRequestHandler):
                 state["paused"] = False
             restart()
             self._reply(200, {{"ok": True, "seek": round(max(0.0, g["duration"] - behind), 2)}})
+        elif path == "/file" and (body.get("file") or "").strip().startswith(EXT_PREFIX):
+            # Fichier du SERVEUR RÉSEAU : copie locale d'abord, chargement à la fin de la copie.
+            def _load(local_rel):
+                with state_lock:
+                    state["file"] = local_rel; state["seek"] = 0.0; state["paused"] = False
+                    state["pl_index"] = -1; state["in_point"] = None; state["out_point"] = None
+                restart()
+            ok, err = _ext_fetch(body["file"].strip()[len(EXT_PREFIX):], _load)
+            if not ok:
+                self._reply(409, {{"ok": False, "error": err}}); return
+            self._reply(200, {{"ok": True, "copying": _ext["state"] == "copie", "dst": _ext["dst"]}})
         elif path == "/file":
             with state_lock:
                 state["file"] = (body.get("file") or "").strip()
@@ -1846,6 +1981,16 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["pl_index"] = -1
             threading.Thread(target=_probe_playlist_durations, daemon=True).start()
             self._reply(200, {{"ok": True, "playlist": items}})
+        elif path == "/pl_add" and (body.get("file") or "").strip().startswith(EXT_PREFIX):
+            # Fichier réseau : copié, PUIS ajouté (la playlist ne pointe que des fichiers locaux).
+            def _add(local_rel):
+                with state_lock:
+                    state["playlist"].append(_pl_item(local_rel))
+                threading.Thread(target=_probe_playlist_durations, daemon=True).start()
+            ok, err = _ext_fetch(body["file"].strip()[len(EXT_PREFIX):], _add)
+            if not ok:
+                self._reply(409, {{"ok": False, "error": err}}); return
+            self._reply(200, {{"ok": True, "copying": _ext["state"] == "copie", "dst": _ext["dst"]}})
         elif path == "/pl_add":
             item = _pl_item(body.get("file") or "")
             if not item["file"]:

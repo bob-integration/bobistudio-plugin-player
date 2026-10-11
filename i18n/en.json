@@ -88,5 +88,10 @@
   "plugin.player.recording_file": "being recorded",
   "plugin.player.rec_stalled": "● REC — no more data",
   "plugin.player.rec_behind": "● REC −{s} s",
-  "plugin.player.rec_tip": "File being recorded: delay behind what has already been written"
+  "plugin.player.rec_tip": "File being recorded: delay behind what has already been written",
+  "plugin.player.net_label": "Network server",
+  "plugin.player.net_pick": "— choose —",
+  "plugin.player.net_copying": "Copying: {p} % of {n}",
+  "plugin.player.net_copy_then_play": "Local copy in progress, playback when done",
+  "plugin.player.net_copy_then_add": "Local copy in progress, added to the playlist when done"
 }

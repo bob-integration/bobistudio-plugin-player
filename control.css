@@ -99,6 +99,12 @@
 .plb-end-action { background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft);
     border-radius:var(--radius-small); padding:6px 8px; font-size:0.8em; }
 .plb-end-action:focus-visible, .plb-col-trans select:focus-visible,
+.plb-net { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:0.9em; }
+.plb-net-lbl { color:var(--text-muted); }
+.plb-net-path { font-family:var(--font-mono); color:var(--text-muted); max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.plb-net-list { flex:1 1 260px; background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft);
+    border-radius:var(--radius-small); padding:6px 10px; }
+.plb-net-copy { color:var(--text-muted); font-size:0.9em; }
 .plb-source select:focus-visible, .plb-source input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 
 /* ── Aperçu ──────────────────────────────────────────────────────────────── */

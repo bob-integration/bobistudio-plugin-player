@@ -88,5 +88,10 @@
   "plugin.player.recording_file": "en cours d'enregistrement",
   "plugin.player.rec_stalled": "● REC — plus de données",
   "plugin.player.rec_behind": "● REC −{s} s",
-  "plugin.player.rec_tip": "Fichier en cours d'enregistrement : retard sur ce qui est déjà écrit"
+  "plugin.player.rec_tip": "Fichier en cours d'enregistrement : retard sur ce qui est déjà écrit",
+  "plugin.player.net_label": "Serveur réseau",
+  "plugin.player.net_pick": "— choisir —",
+  "plugin.player.net_copying": "Copie : {p} % de {n}",
+  "plugin.player.net_copy_then_play": "Copie locale en cours, lecture à la fin",
+  "plugin.player.net_copy_then_add": "Copie locale en cours, ajout à la playlist à la fin"
 }

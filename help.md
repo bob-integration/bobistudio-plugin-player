@@ -18,6 +18,10 @@ Un clip **Avid** du recorder se charge par son fichier `_v1.mxf` (ses pistes aud
 
 Nécessite l'image média 0.22 sur le nœud ; sans elle, le fichier se lit seulement jusqu'à ce qui était écrit au chargement (un avertissement le dit).
 
+## Serveur réseau
+
+Sous le choix de fichier, la ligne **Serveur réseau** parcourt les partages accordés au projet, un dossier à la fois. Choisir un fichier puis **Charger** (ou **+ Playlist**) le **copie d'abord** sur le stockage du nœud, dans « Copies réseau », puis le lit : on ne lit jamais l'antenne directement sur le réseau. La progression s'affiche à côté ; une copie déjà faite et identique est réutilisée.
+
 ## Playlist (rundown)
 
 Ajouter des clips à la playlist via le bouton **+ Playlist** ou depuis le plugin **Stockage** (bouton « Ajouter à la playlist »). Navigation dans le rundown : Plgoto, Plnext, Plprev.

@@ -1,7 +1,13 @@
 {
-  "version": "0.30.1",
+  "version": "0.31.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Serveur réseau : on y navigue, charger = copie locale puis lecture (0.31.0)": [
+      "★ Nouvelle ligne « Serveur réseau » sous le choix de fichier : navigation dossier par dossier dans les partages accordés au projet (/mnt/ext, service storage) — un seul niveau à la fois, un partage compte des milliers de fichiers. Choisir un fichier remplit « ext:<partage>/<chemin> ».",
+      "★ Charger (ou ajouter à la playlist) un fichier réseau le COPIE d'abord sur le volume média du nœud, dans « Copies réseau/<partage>/<chemin> », puis le lit — décision du 2026-10-10 : jamais de lecture d'antenne sur SMB. Progression dans /state (`ext_copy`) et à l'écran ; une copie identique (taille, date) est réutilisée ; place vérifiée avant (2 Go laissés libres) ; une copie à la fois, une seconde est refusée avec un message. Route GET /browse?path=… (lecture).",
+      "Vérifié le 2026-10-11 sur dl360-1 contre le serveur OMV STC : navigation par le proxy de l'orchestrateur, MXF AVC-Intra de 115 Mo copié en < 2 s puis lu (16 pistes mono, 1080i25).",
+      "⚠ Pas encore de purge des copies réseau : elles restent sur le volume du nœud (à gérer depuis le Gestionnaire de Médias)."
+    ],
     "Source HD/UHD sans colorimétrie déclarée : plus de conversion sur une supposition (0.30.1)": [
       "Une source qui ne déclare PAS sa colorimétrie était devinée par GStreamer d'après sa hauteur : BT.601 en SD, BT.709 en HD, BT.2020 au-delà de 1080 lignes — et convertie vers la sortie BT.709. En UHD, cette conversion sur simple supposition changeait les couleurs d'une source très probablement BT.709, et coûtait du CPU. Règle (décision du 2026-10-11) : une source HD/UHD NON DÉCLARÉE est tenue pour être déjà dans la colorimétrie de sortie — aucune conversion ; une source SD non déclarée reste supposée BT.601 et convertie (c'est juste).",
       "Mesuré (AVC-Intra 4:2:2 UHD sans colorimétrie, 3 cœurs) : 50 images neuves/s, 0 manqué, 1,85 cœur ; sortie identique au pixel près à la réduction de référence. Seek en pause vérifié exact en HD et UHD."
