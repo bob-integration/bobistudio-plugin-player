@@ -16,7 +16,7 @@
 # hostname, plugin_version (accolades simples). TOUTE autre accolade littérale DOIT être
 # doublée, sinon str.format l'interprète comme un champ.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, time, json, threading, subprocess
+import os, re, time, json, threading, subprocess
 import bobimxl   # flowDefs, domaine, codage ANC — la sortie elle-même est écrite par l'élément natif
 
 
@@ -348,8 +348,12 @@ def _list_files():
                     full = os.path.join(root, fn)
                     try: size = os.path.getsize(full)
                     except Exception: size = 0
+                    m = re.match(r"(.*)_a\d+\.mxf$", fn)
+                    if m and m.group(1) + "_v1.mxf.xml" in names:
+                        continue            # piste audio d'un clip Avid : se charge avec son _v1
                     e = {{"path": os.path.relpath(full, MEDIA_ROOT), "size": size}}
-                    if fn + ".xml" in names:
+                    if fn.endswith("_v1.mxf") and fn + ".xml" in names:
+                        e["avid"] = True
                         g = _growing_info(full)
                         if g and g["recording"]:
                             e["recording"] = True
@@ -466,9 +470,151 @@ def _growing_info(path):
     st = re.search(r"<status>\s*(\w+)\s*</status>", x)
     du = re.search(r"<duration>\s*([0-9.]+)\s*</duration>", x)
     gr = re.search(r"<growing>\s*(\w*)\s*</growing>", x)
+    ra = re.search(r'rate="(\d+)/(\d+)"', x) or re.search(r'fps="(\d+)"()', x)
+    tc = re.search(r'<timecode[^>]*start="([0-9:;]+)"', x)
+    wh = re.search(r'<format width="(\d+)" height="(\d+)"', x)
     return {{"recording": bool(st and st.group(1) == "recording"),
             "duration": float(du.group(1)) if du else 0.0,
-            "growing": gr.group(1) if gr else ""}}
+            "growing": gr.group(1) if gr else "",
+            "rate": (int(ra.group(1)), int(ra.group(2) or 1)) if ra else None,
+            "tc": tc.group(1) if tc else "",
+            "size": (int(wh.group(1)), int(wh.group(2))) if wh else None}}
+
+
+# ─── CLIPS AVID OP-ATOM (recorder ≥ 0.22, `growing=avid`) ──────────────────────────────────────
+# Un clip = <clip>_v1.mxf (DNxHD) + <clip>_aN.mxf (un canal PCM 24 bits chacun). Pendant l'écriture,
+# bmx laisse NULLE la longueur de la KLV d'essence (Media Composer déduit la durée de la taille du
+# fichier) : ni mxfdemux ni ffmpeg n'y trouvent rien. La tête lit donc l'essence elle-même —
+# bobigrowsrc en mode UNITÉS (image média ≥ 0.24) : image par image (taille fixe du DNxHD, CID
+# constant) et audio par blocs de 20 ms — puis avdec_dnxhd. Sert aussi au clip CLOS : uridecodebin
+# n'y voyait que l'image (l'audio est dans d'autres fichiers). Mesuré le 2026-10-11 : clip en cours
+# relu en entier (700/700 trames), seek, fin exacte au clos, 1080p50 et 1080i25.
+_AVID_SCHEME = "bobiavid://"
+_VC3_HEAD = bytes.fromhex("0000028001")
+_AVID_AUNIT = 960                     # échantillons par tampon audio (20 ms à 48 kHz)
+
+
+def _growsrc_has_units():
+    try:
+        e = Gst.ElementFactory.make("bobigrowsrc", None)
+        return e is not None and e.find_property("frame-size") is not None
+    except Exception:
+        return False
+
+
+_GROWSRC_UNITS = _growsrc_has_units()
+
+
+def _klv_essence(path, limit=4 << 20):
+    """(début des données, position du champ longueur de 8 octets) de la 1re KLV d'essence."""
+    with open(path, "rb") as f:
+        d = f.read(limit)
+    off = 0
+    while off + 17 <= len(d):
+        k = d[off:off + 16]
+        b = d[off + 16]
+        if b < 0x80:
+            ln, hl, lo = b, 17, 0
+        else:
+            nb = b & 0x7F
+            if off + 17 + nb > len(d):
+                return None
+            ln, hl = int.from_bytes(d[off + 17:off + 17 + nb], "big"), 17 + nb
+            lo = off + 17 if nb == 8 else 0
+        if k[:4] == b"\x06\x0e\x2b\x34" and (k[4:11].hex() == "010201010d0103" or k[8:12].hex() == "0e040301"):
+            return off + hl, lo
+        off += hl + ln
+    return None
+
+
+def _avid_layout(v1):
+    """Disposition d'un clip Avid, ou None tant que deux images ne sont pas écrites."""
+    pre = v1[:-len("_v1.mxf")]
+    d, base = os.path.dirname(pre), os.path.basename(pre)
+    ess = _klv_essence(v1)
+    if not ess:
+        return None
+    voff, vlo = ess
+    with open(v1, "rb") as f:
+        f.seek(voff)
+        h = f.read(4 << 20)
+    if h[:5] != _VC3_HEAD:
+        return None
+    il = bool(h[5] & 2)
+    i = 1
+    while True:                       # une unité = l'image ENTIÈRE (les deux champs en entrelacé)
+        i = h.find(_VC3_HEAD, i)
+        if i < 0:
+            return None
+        if not il or (h[i + 5] & 1) == (h[5] & 1):
+            break
+        i += 1
+    g = _growing_info(v1) or {{}}
+    audio = []
+    for fn in sorted((x for x in os.listdir(d) if re.match(re.escape(base) + r"_a\d+\.mxf$", x)),
+                     key=lambda x: int(x[len(base) + 2:-4])):
+        e = _klv_essence(os.path.join(d, fn))
+        if e:
+            audio.append((os.path.join(d, fn), e[0], e[1]))
+    return {{"voff": voff, "vlo": vlo, "fsize": i, "width": int.from_bytes(h[0x1a:0x1c], "big"),
+            "height": int.from_bytes(h[0x18:0x1a], "big") * (2 if il else 1), "interlaced": il,
+            "rate": g.get("rate") or (FPS_NUM, FPS_DEN), "audio": audio, "recording": bool(g.get("recording"))}}
+
+
+def _avid_unit_src(path, off, lo, fsize, rn, rd, caps, growing, start_s=0.0, stop_s=None):
+    s = Gst.ElementFactory.make("bobigrowsrc", None)
+    s.set_property("start-time", int(max(0.0, start_s) * Gst.SECOND))
+    if stop_s:
+        s.set_property("stop-time", int(stop_s * Gst.SECOND))
+    s.set_property("location", path)
+    s.set_property("data-offset", off)
+    s.set_property("length-offset", lo)
+    s.set_property("rate-n", rn)
+    s.set_property("rate-d", rd)
+    s.set_property("caps", Gst.Caps.from_string(caps))
+    s.set_property("growing", growing)
+    s.set_property("frame-size", fsize)      # en DERNIER : bascule la source en format temps
+    return s
+
+
+def _avid_head(name, v1, start_s=0.0, stop_s=None):
+    """Bin « dec_<tête> » : image DNxHD décodée + un pad audio par fichier _aN. (bin, sources) ou
+    (None, []) si le clip n'a pas encore deux images écrites au bout de 8 s."""
+    lay = None
+    t_end = time.time() + 8.0
+    while time.time() < t_end:
+        try:
+            lay = _avid_layout(v1)
+        except OSError:
+            lay = None
+        if lay:
+            break
+        time.sleep(0.2)
+    if not lay:
+        return None, []
+    rn, rd = lay["rate"]
+    b = Gst.Bin.new("dec_" + name)
+    vs = _avid_unit_src(v1, lay["voff"], lay["vlo"], lay["fsize"], rn, rd,
+                        "video/x-dnxhd,width=%d,height=%d,framerate=%d/%d" % (lay["width"], lay["height"], rn, rd),
+                        lay["recording"], start_s, stop_s)
+    dec = Gst.ElementFactory.make("avdec_dnxhd", None)
+    _cap_decoder_threads(None, None, dec)
+    b.add(vs)
+    b.add(dec)
+    vs.link(dec)
+    b.add_pad(Gst.GhostPad.new("video", dec.get_static_pad("src")))
+    srcs = [vs]
+    for k, (path, off, lo) in enumerate(lay["audio"]):
+        a = _avid_unit_src(path, off, lo, _AVID_AUNIT * 3, A_SAMPLE_RATE, _AVID_AUNIT,
+                           "audio/x-raw,format=S24LE,layout=interleaved,rate=%d,channels=1" % A_SAMPLE_RATE,
+                           lay["recording"], start_s, stop_s)
+        b.add(a)
+        b.add_pad(Gst.GhostPad.new("audio_%d" % k, a.get_static_pad("src")))
+        srcs.append(a)
+    log("clip Avid %s : DNxHD %dx%d%s, unité %d o, %d piste(s) audio%s" % (
+        os.path.basename(v1), lay["width"], lay["height"], "i" if lay["interlaced"] else "p", lay["fsize"],
+        len(lay["audio"]), " — en cours d'enregistrement" if lay["recording"] else ""), "info")
+    return b, srcs
 
 
 def _to_uri(path):
@@ -480,11 +626,12 @@ def _to_uri(path):
         return path
     uri = Gst.filename_to_uri(path)
     g = _growing_info(path)
-    if g and g["recording"] and g["growing"] == "avid":
-        # OP-Atom « growing » d'Avid (recorder ≥ 0.22) : GStreamer n'en reconnaît pas l'en-tête tant
-        # qu'il s'écrit (mesuré le 2026-10-11) — pas de lecture en différé ; lisible une fois clos.
-        log("%s : enregistrement Avid en cours — lisible par Media Composer, par le player seulement "
-            "une fois clos" % os.path.basename(path), "warning")
+    if g and g["growing"] == "avid" and path.endswith("_v1.mxf"):
+        if _GROWSRC_UNITS:
+            return _AVID_SCHEME + uri[len("file://"):]
+        if g["recording"]:
+            log("%s : enregistrement Avid en cours — il faut bobi-media ≥ 0.24 pour le suivre ; lisible "
+                "une fois clos (image seule)" % os.path.basename(path), "warning")
         return uri
     if g and g["recording"]:
         if _GROWSRC:
@@ -528,10 +675,23 @@ def _op47_paquet():
 
 
 
+def _avid_sidecar(path):
+    """Sidecar d'un clip Avid du recorder, ou None. Ces clips ne passent PAS par ffprobe : sur un
+    clip en cours (longueur d'essence nulle), il lisait le fichier jusqu'à son délai de 8 s, deux
+    fois par chargement — l'API du player restait bloquée ~16 s (mesuré le 2026-10-11)."""
+    if not path or not path.endswith("_v1.mxf"):
+        return None
+    g = _growing_info(path)
+    return g if g and g["growing"] == "avid" else None
+
+
 def _probe_tc(path):
     """TC embarqué de départ du média (tag 'timecode' piste ou conteneur) → frames @FPS. 0 sinon."""
     if not path:
         return 0
+    g = _avid_sidecar(path)
+    if g is not None:
+        return _tc_str_to_frames(g["tc"])
     try:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-of", "default=nw=1:nk=1",
@@ -548,6 +708,11 @@ def _probe(path):
     """ffprobe : 1re piste vidéo (w/h/fps) + durée du conteneur. Best-effort, timeout court."""
     if not path:
         return None
+    g = _avid_sidecar(path)
+    if g is not None:
+        w, h = g["size"] or (0, 0)
+        rn, rd = g["rate"] or (0, 1)
+        return {{"width": w, "height": h, "fps": round(rn / float(rd or 1), 3), "duration": g["duration"]}}
     try:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
@@ -722,7 +887,7 @@ if str(CONFIG.get("engine") or "native").strip().lower() != "native":
     log("config engine=%s ignorée : le moteur Python est retiré depuis 0.27.0" % CONFIG.get("engine"), "warning")
 
 _nat = {{"pipe": None, "po": None, "decks": {{}}, "active": "", "armed": None, "seq": 0, "restarting": 0,
-        "eos_deck": None, "eos_wait": None, "sig": None, "lock": threading.Lock()}}
+        "eos_deck": None, "eos_wait": None, "sig": None, "lock": threading.Lock(), "retiring": set()}}
 _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1,"
               "colorimetry=%s" % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN, _GST_COLORIMETRY))
 
@@ -795,9 +960,23 @@ def _native_bus():
             continue
         err, dbg = msg.parse_error() if msg.type == Gst.MessageType.ERROR else msg.parse_warning()
         src = msg.src.get_name() if msg.src else "?"
+        # Erreur d'une tête EN COURS DE RETRAIT : ses pads de sortie sont libérés d'abord (cf.
+        # _native_remove_deck), et ce qui pousse encore reçoit « not-negotiated » — attendu, pas une
+        # panne. Vu sur les têtes Avid (une source par piste), le 2026-10-11.
+        o, retiring = msg.src, False
+        while o is not None:
+            if o.get_name() in _nat["retiring"]:
+                retiring = True
+                break
+            o = o.get_parent()
+        if retiring:
+            log("tête retirée, %s : %s" % (src, err.message), "debug")
+            continue
         _log_engine("%s (%s) : %s" % ("ERREUR" if msg.type == Gst.MessageType.ERROR else "avert.", src, err.message))
-        log("gstreamer %s [%s] : %s" % ("erreur" if msg.type == Gst.MessageType.ERROR else "avertissement",
-                                         src, err.message), "warning")
+        # La RAISON (« streaming stopped, reason not-linked »…) n'est que dans le texte de débogage.
+        why = (dbg or "").strip().splitlines()[-1:] if dbg else []
+        log("gstreamer %s [%s] : %s%s" % ("erreur" if msg.type == Gst.MessageType.ERROR else "avertissement",
+                                           src, err.message, (" — " + why[0]) if why else ""), "warning")
 
 
 def _native_add_deck(uri, seek, rate, stop_s):
@@ -808,17 +987,27 @@ def _native_add_deck(uri, seek, rate, stop_s):
     with _nat["lock"]:
         _nat["seq"] += 1
         name = "D%d" % _nat["seq"]
-    dec = Gst.ElementFactory.make("uridecodebin", "dec_" + name)
-    dec.set_property("uri", uri)
-    dec.connect("deep-element-added", _cap_decoder_threads)
+    avid = uri.startswith(_AVID_SCHEME)
+    if avid:
+        gpath = Gst.uri_get_location("file://" + uri[len(_AVID_SCHEME):])
+        # Position et point de sortie posés à la CRÉATION des sources : pas de seek (cf. bobigrowsrc).
+        dec, gsrcs = _avid_head(name, gpath, seek, stop_s if stop_s and stop_s > seek else None)
+        if dec is None:
+            _log_engine("tête %s : clip Avid sans deux images lisibles en 8 s (%s)" % (name, gpath))
+            return None
+    else:
+        dec = Gst.ElementFactory.make("uridecodebin", "dec_" + name)
+        dec.set_property("uri", uri)
+        dec.connect("deep-element-added", _cap_decoder_threads)
+        gpath, gsrcs = None, []
     info = {{"dec": dec, "bins": [], "pads": [], "video": False, "na": 0, "ready": threading.Event(),
-            "vsrc": None, "built": threading.Event(), "gsrc": None, "gpath": None}}
+            "vsrc": None, "built": threading.Event(), "gsrcs": gsrcs, "gpath": gpath, "avid": avid}}
     if uri.startswith(_GROW_SCHEME):
         # Fichier en cours d'enregistrement : la source est gardée pour lui dire quand il est clos.
         info["gpath"] = Gst.uri_get_location("file://" + uri[len(_GROW_SCHEME):])
         def _src_setup(_d, src):
             if src.get_factory() and src.get_factory().get_name() == "bobigrowsrc":
-                info["gsrc"] = src
+                info["gsrcs"].append(src)
         dec.connect("source-setup", _src_setup)
     _nat["decks"][name] = info
 
@@ -860,9 +1049,17 @@ def _native_add_deck(uri, seek, rate, stop_s):
     # tient `dec` — un cycle qui passe par le côté C (fermeture GObject), donc invisible au
     # ramasse-miettes Python. Sans déconnexion, chaque tête retirée restait en mémoire avec son
     # décodeur et ses files (mesuré 2026-10-11 : +120 à +220 Mo par chargement, OOM à 2 Go).
-    info["hids"] = [dec.connect("pad-added", _on_pad),
-                    dec.connect("no-more-pads", lambda _d: info["ready"].set())]
-    pipe.add(dec)
+    if avid:
+        # Tête maison : ses pads existent déjà, branchés avant la mise en route.
+        info["hids"] = []
+        pipe.add(dec)
+        for pn in ["video"] + ["audio_%d" % k for k in range(len(gsrcs) - 1)]:
+            _on_pad(dec, dec.get_static_pad(pn))
+        info["ready"].set()
+    else:
+        info["hids"] = [dec.connect("pad-added", _on_pad),
+                        dec.connect("no-more-pads", lambda _d: info["ready"].set())]
+        pipe.add(dec)
     dec.sync_state_with_parent()
     ok = info["ready"].wait(8.0)
     info["built"].set()
@@ -878,6 +1075,9 @@ def _native_add_deck(uri, seek, rate, stop_s):
                                 Gst.SeekType.SET, start, st_type, stop)
         # Seek ENVOYÉ PAR LA BRANCHE VIDÉO : il remonte jusqu'au démuxeur, qui repositionne TOUTES
         # les pistes de la tête (un uridecodebin n'a pas de puits interne à qui l'adresser).
+        # Tête Avid : départ et arrêt déjà posés sur ses sources (cf. _avid_head).
+        if info.get("avid"):
+            return name
         if not info["vsrc"].get_static_pad("src").send_event(ev):
             _log_engine("tête %s : seek refusé (%.2f s)" % (name, seek))
     return name
@@ -899,6 +1099,8 @@ def _native_remove_deck(name):
     # pipeline avec décodeur et files (mesuré 2026-10-11 : +6 à +36 éléments et +150 Mo par
     # chargement, OOM du conteneur à 2 Go au 4e fichier). Pas de unlink explicite : une file
     # dont le pad aval disparaît rend Flushing, alors qu'un pad délié poste une ERREUR.
+    names = {{e.get_name() for e in [info["dec"]] + info["bins"]}}
+    _nat["retiring"] |= names
     for sp in info["pads"]:
         try: po.release_request_pad(sp)
         except Exception: pass
@@ -908,6 +1110,8 @@ def _native_remove_deck(name):
     for e in [info["dec"]] + info["bins"]:
         try: pipe.remove(e)
         except Exception: pass
+    # Les messages d'erreur arrivent après coup : les noms restent « en retrait » 10 s.
+    threading.Timer(10.0, lambda: _nat["retiring"].difference_update(names)).start()
     for h in info.get("hids", []):
         try: info["dec"].disconnect(h)
         except Exception: pass
@@ -1211,13 +1415,15 @@ def _native_follow_growing():
     par le recorder → la source le sait, et sa fin redevient une fin de clip."""
     active = _nat["active"]
     for name, info in list(_nat["decks"].items()):
-        gp, gs = info.get("gpath"), info.get("gsrc")
+        gp, gss = info.get("gpath"), info.get("gsrcs") or []
         if not gp:
             continue
         g = _growing_info(gp)
         rec_on = bool(g and g["recording"])
-        if gs is not None and not rec_on and gs.get_property("growing"):
-            gs.set_property("growing", False)
+        gs = gss[0] if gss else None
+        if gss and not rec_on and any(x.get_property("growing") for x in gss):
+            for x in gss:
+                x.set_property("growing", False)
             log("%s : enregistrement clos, la fin du fichier est désormais la fin du clip" % os.path.basename(gp), "info")
         if name == active:
             with metrics_lock:

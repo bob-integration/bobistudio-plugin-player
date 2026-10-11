@@ -14,6 +14,8 @@ Un fichier écrit par un recorder en mode **Lisible pendant l'enregistrement** (
 - Seek, pause, vitesse, marques : comme sur un fichier clos, dans la partie déjà écrite.
 - Quand le recorder clôt le fichier, sa fin devient une fin de clip normale (action de fin habituelle). Si le recorder s'arrête sans clore (panne), la lecture se termine après 15 s sans données (« ● REC — plus de données »).
 
+Un clip **Avid** du recorder se charge par son fichier `_v1.mxf` (ses pistes audio `_aN` sont ouvertes avec lui), en cours d'enregistrement comme une fois clos — image média 0.24.
+
 Nécessite l'image média 0.22 sur le nœud ; sans elle, le fichier se lit seulement jusqu'à ce qui était écrit au chargement (un avertissement le dit).
 
 ## Playlist (rundown)

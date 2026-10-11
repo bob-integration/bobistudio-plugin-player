@@ -1,7 +1,14 @@
 {
-  "version": "0.28.1",
+  "version": "0.29.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Clips Avid relus, en cours d'enregistrement comme clos, avec le son (0.29.0)": [
+      "★ Un clip Avid OP-Atom du recorder (≥ 0.22, `growing=avid`) se charge par son fichier image `<clip>_v1.mxf` (seul listé ; ses pistes `_aN` sont masquées et ouvertes avec lui). Tête dédiée : bobigrowsrc en mode unités (image média ≥ 0.24) — l'image DNxHD par images entières de taille fixe, chaque piste audio par blocs de 20 ms — puis avdec_dnxhd. Pourquoi : pendant l'écriture, bmx laisse NULLE la longueur de l'essence (Media Composer déduit la durée de la taille du fichier) ; ni mxfdemux ni ffmpeg n'y trouvaient rien. Et un clip clos ne rendait que l'image par uridecodebin, l'audio étant dans d'autres fichiers.",
+      "Mesuré le 2026-10-11 sur dl360-1, 1080p50 DNxHD HQ, 16 pistes mono : lecture en différé 50 images neuves/s, DIRECT à 3,4 s du direct, seek dans la partie écrite, fin exacte à la fermeture (30,30 / 30,32 s), aucun créneau manqué ; calage mesuré SUR LE BUS en sortie : bip − flash = +0,02 ms sur 8 cycles.",
+      "Les clips Avid ne passent plus par ffprobe (TC de départ, format et durée lus dans le sidecar) : sur un clip en cours, ffprobe lisait jusqu'à son délai de 8 s, deux fois par chargement — l'API restait bloquée ~16 s. Position et point de sortie posés à la création des sources (pas de seek par source).",
+      "Journal : la RAISON GStreamer d'une erreur est ajoutée (« reason not-negotiated »…) ; les erreurs d'une tête EN COURS DE RETRAIT (ses pads libérés d'abord) ne sont plus journalisées comme des pannes.",
+      "Sans l'image 0.24, comportement de 0.28.1 (clip en cours non suivi, image seule une fois clos), avec avertissement."
+    ],
     "Enregistrement Avid en cours : pas de lecture en différé, et c'est dit (0.28.1)": [
       "Un clip Avid OP-Atom « growing » (recorder ≥ 0.22) en cours d'écriture n'est pas suivi : GStreamer ne reconnaît pas l'en-tête « growing » d'Avid tant que le fichier s'écrit (mesuré le 2026-10-11). Le player le dit au journal au lieu de tenter bobigrowsrc ; le fichier vidéo `_v1.mxf` se relit une fois le clip clos."
     ],
