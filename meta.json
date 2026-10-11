@@ -1,7 +1,43 @@
 {
-  "version": "0.31.0",
+  "version": "0.36.2",
   "date": "2026-10-11",
   "changes": {
+    "★ Serveur réseau → base des médias (0.36.2)": [
+      "★ « Charger » ou « + Playlist » sur un fichier de serveur réseau passe par la BASE DES MÉDIAS : l'orchestrateur vérifie le fichier à la source (un fichier illisible est refusé AVANT la copie, avec la raison — ex. « moov atom not found » d'un enregistrement interrompu), le copie sur le nœud du player, vérifie l'empreinte de la copie, l'enregistre ; la source reste suivie comme copie « partage ». Déjà importé : rien n'est recopié.",
+      "En naviguant dans un serveur réseau, un fichier déjà importé porte la mention « dans la base ».",
+      "Corrige : un fichier chargé depuis un serveur réseau n'entrait pas dans la base, et un fichier sans index (moov absent) était copié en entier (2,2 Go) pour échouer ensuite à la lecture."
+    ],
+    "Fiche « Infos » plus lisible (0.36.1)": [
+      "Audio : les pistes identiques sont regroupées (« 16 pistes mono · PCM 24 bits · 48 kHz ») ; une ligne par groupe différent (« Piste 1 : stéréo · AAC · 48 kHz », « Pistes 2–3 : mono · … »), codecs nommés lisiblement.",
+      "Vidéo : « 1920×1080 · 50i · H.264 » ; Couleur : « 4:2:2 10 bits · BT.709 » au lieu du pix_fmt brut et de trois fois bt709."
+    ],
+    "★ Bibliothèque = la base des médias ; fenêtre « Infos » (0.36.0)": [
+      "★ L'onglet « Volume média » devient « Médias » : la BASE DES MÉDIAS de l'orchestrateur (registre, cf. docs/chantiers/MEDIAS_REGISTRE.md), parcourue sans savoir où sont les fichiers. Colonne « Copie locale » : ici (une copie que ce player voit — son nœud, le dossier de son projet), sur <nœud>, sur un partage, hors ligne. Charger / + Playlist exigent une copie locale (le rapatriement viendra avec les copies vérifiées entre nœuds).",
+      "★ « Infos… » (bibliothèque et vue Média) ouvre la fiche du média : Infos (fiche technique complète, TC, couleur, origine, identifiant), Métadonnées (titre, description, mots-clés et champs personnalisés des Réglages, éditables), Emplacements (chaque copie, nœud ou partage, état ; supprimer une copie, oublier une copie absente, supprimer le média entier), Vignette (choix de l'image, stockée centralement — elle suit le média d'un serveur à l'autre).",
+      "Retiré : le choix de vignette stocké dans `.thumbs/` du volume (POST /thumb_set, 0.35) — remplacé par celui de la base. La vignette automatique du volume reste comme cache pour les fichiers hors base."
+    ],
+    "★ Panneau Média | Playlist, vignettes stockées et choisies (0.35.0)": [
+      "★ Le panneau Playlist devient « Média | Playlist ». Vue Média : la fiche du média chargé (grande vignette, nom, chemin, durée, vidéo, audio, taille), avec « + Ajouter à la playlist » et « Changer la vignette… ». Vue Playlist : le rundown inchangé. Le panneau suit le mode de lecture (Playlist quand on joue depuis la playlist, Média sinon) ; un clic sur le sélecteur l'impose jusqu'au prochain changement de mode. La ligne « média chargé » au-dessus du player disparaît.",
+      "★ Vignettes STOCKÉES sur le volume média (`.thumbs/<chemin>.jpg` + `.json`), 480×270, prises à 10 % du média (≤ 5 s) : calculées une fois, refaites seulement si le média change. GET /thumb sans `t` sert cette vignette de référence (avec `t` : l'image à cet instant, `w` = largeur, sans stockage).",
+      "★ « Vignette… » dans la bibliothèque (et dans la vue Média) : curseur dans le média, pas image par image ou seconde par seconde, « Image du player » (position courante), « Par défaut ». Choisie, elle est marquée et n'est plus écrasée ; si le média change, elle est refaite au même instant. POST /thumb_set {file, t} | {file, reset:true}.",
+      "Glisser un média de la bibliothèque sur le panneau l'ajoute à la playlist et bascule sur la vue Playlist."
+    ],
+    "★ S = écoute dans le monitoring, plus jamais l'antenne (0.34.0)": [
+      "★ Le S sous les vu-mètres devient un SOLO D'ÉCOUTE, comme sur une console : il ne coupe plus aucune sortie à l'antenne (avant, un S allumé rendait muettes toutes les autres sorties du flux publié). Tant qu'un S est allumé, le monitoring entend les sorties en solo, telles qu'elles partent : une sortie sur les deux côtés, deux en gauche/droite, plus de deux mélangées. Sans S, retour aux lignes monitoring de la matrice, qui s'affichent en retrait tant qu'un solo a la main. M reste la seule commande d'antenne.",
+      "Requiert l'image média ≥ 0.27 (bobiplayout 0.3.1). Sur un élément plus ancien, le player ne transmet plus le solo (il couperait l'antenne)."
+    ],
+    "★ Sortie monitoring dans la matrice de routage (0.33.0)": [
+      "★ Deux lignes « monitoring G / D » sous les 8 sorties de la matrice : on choisit quel canal du clip on ÉCOUTE à gauche et à droite. C'est un flux à part (`<hostname>_monitor`, 2 canaux, calé à l'échantillon sur l'antenne), sans gain, mute ni solo : il ne change rien à ce qui part à l'antenne. Réglable à chaud : POST /audio_route {monitor:[g,d]} ; lisible dans /state (`audio.monitor`, `monitor_output`).",
+      "Le monitoring WebRTC (bouton Monitoring du player, monitoring perso et moniteur dédié) écoute ce flux plutôt que les canaux 1-2 de l'antenne (port `monitor: true` du manifeste).",
+      "Requiert l'image média ≥ 0.26 (bobiplayout 0.3.0). Sur une image plus ancienne, pas de lignes monitoring et le monitoring garde les canaux 1-2."
+    ],
+    "★ Bibliothèque : on y choisit le média, la barre du haut disparaît (0.32.0)": [
+      "★ Bibliothèque en bas du player, avec quatre onglets : Volume média (récursif, filtrable, plus récents d'abord), Serveur réseau (navigation par dossier, copie locale au chargement, progression dans la ligne), Récents (persistés sur le volume, 20 derniers) et Adresse (chemin ou URL libre). Pour chaque média : vignette, durée, format (hauteur, cadence, balayage, codec) et pistes audio, lus à la demande par lots (POST /media_info, 8 sondages par appel, cache tenu par taille et date). Double-clic ou « Charger » : chargé calé sur la première image (`/file` accepte `cue`). « + Playlist », ou glisser la ligne sur la playlist.",
+      "La liste déroulante, le champ de chemin et le sélecteur réseau du haut sont remplacés par une ligne « média chargé » : nom, vignette et fiche technique. La bibliothèque de la rubrique Médias (clips des recorders) est masquée quand le player est affiché (`ui.own_library`).",
+      "★ Routage audio lisible : sous chaque vu-mètre, le canal source reçu (en couleur d'accent quand il diffère du 1:1, barré si la sortie est muette). « Routage… » ou un clic sur l'étiquette ouvre une matrice (sorties × canaux du clip), avec 1:1 et Tout couper.",
+      "Corrigé : M, S et le gain à la molette se perdaient une fois sur deux. Le rafraîchissement d'état réécrivait la valeur locale avant l'envoi différé du clic.",
+      "Corrigé : le menu « Fin » s'ouvrait à gauche de l'écran ; le rafraîchissement réécrivait sa valeur pendant qu'il était ouvert."
+    ],
     "★ Serveur réseau : on y navigue, charger = copie locale puis lecture (0.31.0)": [
       "★ Nouvelle ligne « Serveur réseau » sous le choix de fichier : navigation dossier par dossier dans les partages accordés au projet (/mnt/ext, service storage) — un seul niveau à la fois, un partage compte des milliers de fichiers. Choisir un fichier remplit « ext:<partage>/<chemin> ».",
       "★ Charger (ou ajouter à la playlist) un fichier réseau le COPIE d'abord sur le volume média du nœud, dans « Copies réseau/<partage>/<chemin> », puis le lit — décision du 2026-10-10 : jamais de lecture d'antenne sur SMB. Progression dans /state (`ext_copy`) et à l'écran ; une copie identique (taille, date) est réutilisée ; place vérifiée avant (2 Go laissés libres) ; une copie à la fois, une seconde est refusée avec un message. Route GET /browse?path=… (lecture).",

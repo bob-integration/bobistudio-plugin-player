@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.31.0",
+  "version": "0.36.2",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -19,6 +19,7 @@
   },
   "script_template": "script.py",
   "ui": {
+    "own_library": true,
     "control_html": "control.html",
     "control_js": "control.js",
     "control_css": "control.css"
@@ -76,6 +77,17 @@
         "essence": "data",
         "shm": "{hostname}_anc_2",
         "label": "TC antenne"
+      },
+      {
+        "essence": "audio",
+        "shm": "{hostname}_monitor",
+        "label": "Monitoring",
+        "monitor": true,
+        "format": {
+          "sample_rate": 48000,
+          "bit_depth": 24,
+          "channels": 2
+        }
       }
     ],
     "consumes": [],
@@ -116,7 +128,9 @@
       "/log_level",
       "/soustitre",
       "/audio_route",
-      "/audio_sources"
+      "/audio_sources",
+      "/library",
+      "/media_info"
     ],
     "read_endpoints": [
       "/state",
@@ -125,7 +139,8 @@
       "/lists",
       "/thumb",
       "/pl_entries",
-      "/audio_sources"
+      "/audio_sources",
+      "/library"
     ]
   },
   "param_tree": {

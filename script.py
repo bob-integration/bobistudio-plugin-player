@@ -208,6 +208,11 @@ def _parse_route(v):
 
 VIDEO_SHM = HOSTNAME
 AUDIO_SHM = HOSTNAME + "_audio"
+# Sortie MONITORING : flux audio à part, 2 canaux (gauche, droite), même horloge que l'antenne.
+# Chaque côté reçoit un canal SOURCE du clip, choisi dans la matrice de routage ; ni gain, ni
+# mute, ni solo — c'est une écoute, elle ne change rien à ce qui part à l'antenne. Le monitoring
+# WebRTC écoute ce flux (port `monitor: true` du manifeste).
+MONITOR_SHM = HOSTNAME + "_monitor"
 
 # ─── ANC : deux flux 2110-40 (RFC 8331), écrits par l'élément au même index que la trame ────
 ANC0_SHM  = HOSTNAME + "_anc_1"     # TC clip (embarqué du clip, sinon free-run 0)
@@ -287,7 +292,8 @@ state = {{
     "audio":      {{"mute": [False]*A_CHANNELS,
                     "solo": [False]*A_CHANNELS,
                     "gain": [1.0]*A_CHANNELS,
-                    "route": _parse_route(CONFIG.get("audio_route"))}},
+                    "route": _parse_route(CONFIG.get("audio_route")),
+                    "monitor": [1, 2]}},
     # TC Antenne (niveau playlist) : mode 'up' (ascendant) | 'down' (décompte) ; cible du décompte
     # 'playlist_end' (fin de playlist) | 'next_pause' (prochain item marqué pause).
     # ── SOUS-TITRES OP-47, DANS LE FLUX ANC DU TC CLIP ──────────────────────────────────
@@ -352,6 +358,7 @@ def _list_files():
     out = []
     try:
         for root, _dirs, files in os.walk(MEDIA_ROOT):
+            _dirs[:] = [d for d in _dirs if not d.startswith(".")]     # .thumbs, .player…
             names = set(files)
             for fn in sorted(files):
                 if fn.lower().endswith(MEDIA_EXTS):
@@ -361,7 +368,15 @@ def _list_files():
                     m = re.match(r"(.*)_a\d+\.mxf$", fn)
                     if m and m.group(1) + "_v1.mxf.xml" in names:
                         continue            # piste audio d'un clip Avid : se charge avec son _v1
-                    e = {{"path": os.path.relpath(full, MEDIA_ROOT), "size": size}}
+                    try: mtime = int(os.path.getmtime(full))
+                    except Exception: mtime = 0
+                    e = {{"path": os.path.relpath(full, MEDIA_ROOT), "size": size, "mtime": mtime}}
+                    inf = _info_cached(full)
+                    if inf is not None:
+                        e["info"] = inf
+                    tv = _poster_version(full)
+                    if tv:
+                        e["thumb"] = tv
                     if fn.endswith("_v1.mxf") and fn + ".xml" in names:
                         e["avid"] = True
                         g = _growing_info(full)
@@ -372,6 +387,123 @@ def _list_files():
     except Exception:
         pass
     return out
+
+
+# ─── BIBLIOTHÈQUE : fiche technique des médias + récents ─────────────────────────────────────
+# La console choisit un média dans une bibliothèque (nom, durée, format, pistes audio) au lieu d'une
+# liste déroulante de noms. La fiche vient de ffprobe, une fois par fichier : elle est gardée en
+# mémoire tant que la taille et la date du fichier ne bougent pas (un fichier en cours d'écriture
+# change à chaque appel et n'est donc jamais figé). Le probe est fait à la DEMANDE de la console,
+# par lots bornés (cf. /media_info) : sonder d'un coup un volume de plusieurs centaines de fichiers
+# bloquerait l'API plusieurs minutes.
+_info_lock = threading.Lock()
+_info_cache = {{}}              # chemin absolu -> (size, mtime, fiche)
+RECENT_MAX = 20
+RECENT_FILE = os.path.join(MEDIA_ROOT, ".player", "%s-recent.json" % HOSTNAME)
+
+
+def _media_info(full):
+    """Fiche technique d'un fichier : durée, vidéo (w, h, fps, balayage, codec), audio (une entrée
+    par piste : canaux, codec). None si illisible."""
+    try:
+        st = os.stat(full)
+    except OSError:
+        return None
+    key = (st.st_size, int(st.st_mtime))
+    with _info_lock:
+        c = _info_cache.get(full)
+        if c and c[:2] == key:
+            return c[2]
+    g = _avid_sidecar(full)
+    if g is not None:
+        w, h = g["size"] or (0, 0)
+        rn, rd = g["rate"] or (0, 1)
+        d = os.path.dirname(full); pre = os.path.basename(full)[:-len("_v1.mxf")]
+        try:
+            na = len([f for f in os.listdir(d) if re.match(re.escape(pre) + r"_a\d+\.mxf$", f)])
+        except OSError:
+            na = 0
+        info = {{"duration": g["duration"], "width": w, "height": h, "fps": round(rn / float(rd or 1), 3),
+                 "scan": "", "vcodec": "Avid", "audio": [{{"channels": 1, "codec": "pcm"}}] * na}}
+    else:
+        try:
+            out = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries",
+                 "stream=codec_type,codec_name,width,height,r_frame_rate,field_order,channels:format=duration",
+                 "-of", "json", full],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+            j = json.loads(out.stdout.decode("utf-8", "replace") or "{{}}")
+        except Exception:
+            return None
+        info = {{"duration": 0.0, "width": 0, "height": 0, "fps": 0.0, "scan": "", "vcodec": "", "audio": []}}
+        try:
+            info["duration"] = float((j.get("format") or {{}}).get("duration") or 0.0)
+        except (TypeError, ValueError):
+            pass
+        for x in j.get("streams") or []:
+            if x.get("codec_type") == "video" and not info["vcodec"]:
+                num, _, den = (x.get("r_frame_rate") or "0/1").partition("/")
+                try:
+                    fps = float(num) / float(den) if float(den or 0) else 0.0
+                except ValueError:
+                    fps = 0.0
+                fo = x.get("field_order") or ""
+                info.update(width=int(x.get("width") or 0), height=int(x.get("height") or 0),
+                            fps=round(fps, 3), vcodec=x.get("codec_name") or "",
+                            scan="i" if fo in ("tt", "bb", "tb", "bt") else ("p" if fo == "progressive" else ""))
+            elif x.get("codec_type") == "audio":
+                info["audio"].append({{"channels": int(x.get("channels") or 0), "codec": x.get("codec_name") or ""}})
+    g2 = _growing_info(full)
+    if not (g2 and g2.get("recording")):
+        with _info_lock:
+            _info_cache[full] = (key[0], key[1], info)
+    return info
+
+
+def _info_cached(full):
+    """Fiche déjà connue (et toujours valide) d'un fichier, sans sonder. None sinon."""
+    with _info_lock:
+        c = _info_cache.get(full)
+    if not c:
+        return None
+    try:
+        st = os.stat(full)
+    except OSError:
+        return None
+    return c[2] if c[:2] == (st.st_size, int(st.st_mtime)) else None
+
+
+def _recent_load():
+    try:
+        with open(RECENT_FILE, "r", encoding="utf-8") as f:
+            r = json.load(f)
+        return [str(x) for x in r if isinstance(x, str)][:RECENT_MAX]
+    except (OSError, ValueError):
+        return []
+
+
+_recent = _recent_load()
+
+
+def _recent_add(f):
+    """Média chargé → tête des récents (persistés sur le volume média : ils survivent au
+    redéploiement du player, pas seulement à un rechargement de la page)."""
+    f = (f or "").strip()
+    if not f:
+        return
+    with state_lock:
+        if f in _recent:
+            _recent.remove(f)
+        _recent.insert(0, f)
+        del _recent[RECENT_MAX:]
+        snap = list(_recent)
+    try:
+        os.makedirs(os.path.dirname(RECENT_FILE), exist_ok=True)
+        with open(RECENT_FILE + ".tmp", "w", encoding="utf-8") as fo:
+            json.dump(snap, fo)
+        os.replace(RECENT_FILE + ".tmp", RECENT_FILE)
+    except OSError as e:
+        log("récents non enregistrés : %s" % e, "warning")
 
 
 # ─── export/import de playlists (dossier MEDIA_ROOT/Playlist) ────────────────
@@ -1111,6 +1243,10 @@ def _native_start():
     po.set_property("video-flow-def", bobimxl.build_flow_def(
         VIDEO_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN, interlace=SCAN, **_SLICE_KW))
     po.set_property("audio-flow-def", bobimxl.build_audio_flow_def(AUDIO_SHM, A_CHANNELS, A_SAMPLE_RATE))
+    # Élément d'avant bobi-media 0.26 : pas de sortie monitoring (la matrice n'en propose pas).
+    _nat["monitor"] = po.find_property("monitor-route") is not None
+    if _nat["monitor"]:
+        po.set_property("monitor-flow-def", bobimxl.build_audio_flow_def(MONITOR_SHM, 2, A_SAMPLE_RATE))
     po.set_property("anc1-flow-def", bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
     po.set_property("anc2-flow-def", bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
     opts = bobimxl._flow_options()
@@ -1624,11 +1760,16 @@ def _native_sync():
             gains = ",".join("%.3f" % float(x) for x in au.get("gain") or [])
             mute = ",".join("1" if x else "0" for x in au.get("mute") or [])
             solo = ",".join("1" if x else "0" for x in au.get("solo") or [])
+            mon = ",".join(str(int(x)) for x in au.get("monitor") or [1, 2])
             amode = state["antenna_tc"].get("mode") or "up"
         with metrics_lock:
             eof = metrics.get("eof", False)
         _set("audio-route", route); _set("audio-gains", gains)
-        _set("audio-mute", mute); _set("audio-solo", solo)
+        # SOLO = écoute sur le flux monitoring (élément ≥ bobi-media 0.27). Un élément plus ancien
+        # en faisait un solo d'ANTENNE (les autres sorties coupées) : on ne le lui transmet pas.
+        _set("audio-mute", mute); _set("audio-solo", solo if _nat.get("monitor") else "")
+        if _nat.get("monitor"):
+            _set("monitor-route", mon)
         _set("antenna-mode", amode)
         _set("hold-black", bool(ea == "black" and eof))
         if _nat["restarting"]:
@@ -1743,20 +1884,107 @@ def _audio_sources():
 
 
 # ─── scrub thumbnail (binaire JPEG via le proxy plugin) ───────────────────────
-def _thumbnail(f, t):
-    """1 vignette JPEG 160x90 à l'instant t (s) du média via ffmpeg. None si échec."""
-    path = _resolve_path(f)
-    if not path:
+# ─── VIGNETTES : une image de référence par média, stockée sur le volume ─────────────────────
+# `.thumbs/<chemin du média>.jpg` à la racine du volume média (le volume est local au nœud : la
+# vignette vit avec son média, partagée par tout ce qui lit ce volume), plus un `.json` qui dit
+# d'où elle vient. Calculée UNE fois (480×270), recalculée seulement si le média change — sauf si
+# l'exploitant l'a choisie (`custom`) : un choix humain ne s'écrase pas. Une image à un instant
+# quelconque (aperçu au survol, choix de la vignette) reste calculée à la demande, sans stockage.
+# ⚠ Depuis 0.36 la vignette d'un média de la BASE vient de l'orchestrateur (registre des médias) ;
+# celle-ci ne sert plus que de cache pour les fichiers hors base (récents, adresse libre).
+THUMB_DIR = os.path.join(MEDIA_ROOT, ".thumbs")
+THUMB_W = 480
+_thumb_lock = threading.Lock()
+
+
+def _poster_paths(full):
+    rel = os.path.relpath(full, MEDIA_ROOT)
+    base = os.path.join(THUMB_DIR, rel)
+    return base + ".jpg", base + ".json"
+
+
+def _poster_meta(full):
+    try:
+        with open(_poster_paths(full)[1], "r", encoding="utf-8") as fo:
+            return json.load(fo)
+    except (OSError, ValueError):
         return None
+
+
+def _poster_version(full):
+    """Jeton de version de la vignette stockée (pour le cache du navigateur), ou None si à refaire."""
+    m = _poster_meta(full)
+    if not m:
+        return None
+    if not m.get("custom"):
+        try:
+            st = os.stat(full)
+        except OSError:
+            return None
+        if (m.get("size"), m.get("mtime")) != (st.st_size, int(st.st_mtime)):
+            return None
+    return str(m.get("v") or "")
+
+
+def _grab_jpeg(path, t, width):
     try:
         out = subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(max(0.0, float(t))),
-             "-i", path, "-frames:v", "1", "-vf", "scale=160:-2", "-f", "mjpeg", "pipe:1"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
-        data = out.stdout
-        return data or None
+             "-i", path, "-frames:v", "1", "-vf", "scale=%d:-2" % width, "-q:v", "4", "-f", "mjpeg", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        return out.stdout or None
     except Exception:
         return None
+
+
+def _poster_default_t(full):
+    """Instant par défaut : 10 % du média, borné à [0 ; 5 s] — la première image est souvent noire."""
+    inf = _info_cached(full) or {{}}
+    d = float(inf.get("duration") or 0.0)
+    return min(5.0, d * 0.1) if d > 0 else 1.0
+
+
+def _poster_make(full, t=None, custom=False):
+    """(Re)calcule et STOCKE la vignette de `full` à l'instant t. Renvoie les octets, ou None."""
+    if t is None:
+        t = _poster_default_t(full)
+    data = _grab_jpeg(full, t, THUMB_W)
+    if not data:
+        return None
+    jpg, meta = _poster_paths(full)
+    try:
+        st = os.stat(full)
+        os.makedirs(os.path.dirname(jpg), exist_ok=True)
+        with _thumb_lock:
+            with open(jpg + ".tmp", "wb") as fo:
+                fo.write(data)
+            os.replace(jpg + ".tmp", jpg)
+            with open(meta + ".tmp", "w", encoding="utf-8") as fo:
+                json.dump({{"t": round(float(t), 3), "custom": bool(custom), "size": st.st_size,
+                            "mtime": int(st.st_mtime), "v": "%x" % int(time.time() * 1000)}}, fo)
+            os.replace(meta + ".tmp", meta)
+    except OSError as e:
+        log("vignette non enregistrée (%s) : %s" % (os.path.relpath(full, MEDIA_ROOT), e), "warning")
+    return data
+
+
+def _poster(f):
+    """Vignette de référence d'un média : la stockée si elle est à jour, sinon calculée et stockée."""
+    full = _resolve_path(f)
+    if not full or full.startswith(("http://", "https://")) or not os.path.isfile(full):
+        return None
+    g = _growing_info(full)
+    if g and g.get("recording"):
+        return _grab_jpeg(full, 1.0, THUMB_W)          # fichier qui grandit : pas de stockage
+    if _poster_version(full):
+        try:
+            with open(_poster_paths(full)[0], "rb") as fo:
+                return fo.read()
+        except OSError:
+            pass
+    m = _poster_meta(full) or {{}}
+    # Média modifié : la vignette choisie par l'exploitant est refaite au MÊME instant.
+    return _poster_make(full, m.get("t") if m.get("custom") else None, custom=bool(m.get("custom")))
 
 
 # ─── HTTP : :8080 metrics + :8082 control ─────────────────────────────────────
@@ -1811,6 +2039,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "playlist": pl_out, "pl_index": s["pl_index"],
                 "pl_auto": s["pl_auto"], "pl_loop": s["pl_loop"],
                 "end_action": s["end_action"], "audio": s["audio"],
+                "monitor_output": bool(_nat.get("monitor")),
                 "audio_sources": _audio_sources(),
                 "audio_source_count": len(_audio_sources()),   # condition de macro (« clip à 16 pistes »)
                 "audio_tracks": m.get("audio_tracks", []), "has_video": m.get("has_video", True),
@@ -1840,6 +2069,13 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{"sources": srcs, "route": route, "outputs": A_CHANNELS, "items": items}})
         elif path == "/files":
             self._reply(200, {{"files": _list_files(), "media_root": MEDIA_ROOT}})
+        elif path == "/library":
+            # Bibliothèque de la console : fichiers du volume (avec la fiche technique déjà connue)
+            # et récents. Les fiches manquantes se demandent par lots à /media_info.
+            with state_lock:
+                rec = list(_recent)
+            self._reply(200, {{"files": _list_files(), "recent": rec, "media_root": MEDIA_ROOT,
+                               "network": os.path.isdir(EXT_ROOT)}})
         elif path == "/browse":
             # Serveur réseau, UN niveau : ?path=<partage>/<dossier>
             rel = ((self._qs().get("path") or [""])[0] or "").strip()
@@ -1855,8 +2091,15 @@ class ControlHandler(BaseHTTPRequestHandler):
             qs = self._qs()
             with state_lock: cur = state["file"]
             f = (qs.get("file") or [cur])[0]
-            t = float((qs.get("t") or ["0"])[0] or 0)
-            data = _thumbnail(f, t)
+            # Sans `t` : la vignette de RÉFÉRENCE du média (stockée). Avec `t` : l'image à cet
+            # instant, calculée à la demande (choix de la vignette, aperçu).
+            if (qs.get("t") or [""])[0] == "":
+                data = _poster(f)
+            else:
+                try: w = max(64, min(960, int((qs.get("w") or ["160"])[0])))
+                except ValueError: w = 160
+                pth = _resolve_path(f)
+                data = _grab_jpeg(pth, float(qs["t"][0] or 0), w) if pth else None
             if not data:
                 self._reply(404, {{"error": "thumb unavailable"}}); return
             self.send_response(200); self.send_header("Content-Type", "image/jpeg")
@@ -1904,11 +2147,30 @@ class ControlHandler(BaseHTTPRequestHandler):
                 state["paused"] = False
             restart()
             self._reply(200, {{"ok": True, "seek": round(max(0.0, g["duration"] - behind), 2)}})
+        elif path == "/media_info":
+            # Fiches techniques d'un LOT de fichiers (chemins relatifs au volume). Borné : au-delà
+            # de MAX, la réponse dit ce qui reste et la console redemande.
+            MAX = 8
+            want = [str(x) for x in (body.get("files") or []) if isinstance(x, str)]
+            out, done = {{}}, 0
+            for rel in want:
+                full = os.path.realpath(os.path.join(MEDIA_ROOT, rel))
+                if not full.startswith(os.path.realpath(MEDIA_ROOT) + os.sep):
+                    continue
+                inf = _info_cached(full)
+                if inf is None and done < MAX:
+                    inf = _media_info(full); done += 1
+                if inf is not None:
+                    out[rel] = inf
+            self._reply(200, {{"info": out}})
         elif path == "/file" and (body.get("file") or "").strip().startswith(EXT_PREFIX):
             # Fichier du SERVEUR RÉSEAU : copie locale d'abord, chargement à la fin de la copie.
+            cue_ext = bool(body.get("cue"))
             def _load(local_rel):
+                _recent_add(local_rel)
                 with state_lock:
                     state["file"] = local_rel; state["seek"] = 0.0; state["paused"] = False
+                    state["cue"] = cue_ext
                     state["pl_index"] = -1; state["in_point"] = None; state["out_point"] = None
                 restart()
             ok, err = _ext_fetch(body["file"].strip()[len(EXT_PREFIX):], _load)
@@ -1916,10 +2178,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 self._reply(409, {{"ok": False, "error": err}}); return
             self._reply(200, {{"ok": True, "copying": _ext["state"] == "copie", "dst": _ext["dst"]}})
         elif path == "/file":
+            _recent_add(body.get("file"))
             with state_lock:
                 state["file"] = (body.get("file") or "").strip()
                 state["seek"] = 0.0
                 state["paused"] = False
+                # `cue` : chargé calé sur sa 1re image, en pause (geste « charger » de la
+                # bibliothèque) ; sans, le média part à l'antenne (comportement historique).
+                state["cue"] = bool(body.get("cue"))
                 state["pl_index"] = -1        # charger un fichier sort du mode playlist
                 state["in_point"] = None; state["out_point"] = None
             restart()
@@ -2110,6 +2376,16 @@ class ControlHandler(BaseHTTPRequestHandler):
             # du clip courant sort en silence (et revient si le clip suivant le porte).
             with state_lock:
                 au = state["audio"]
+                if isinstance(body.get("monitor"), list) and len(body["monitor"]) == 2:
+                    # Sortie monitoring : [canal gauche, canal droit], 1-based, 0 = silence.
+                    try:
+                        au["monitor"] = [max(0, int(x)) for x in body["monitor"]]
+                    except (TypeError, ValueError):
+                        return self._reply(400, {{"ok": False, "error": "monitor : deux entiers attendus"}})
+                    if "route" not in body and "out" not in body:
+                        mon = list(au["monitor"])
+                        log("monitoring audio : %s" % ",".join(str(x) for x in mon), "info")
+                        return self._reply(200, {{"ok": True, "monitor": mon}})
                 if isinstance(body.get("route"), (list, str)):
                     au["route"] = _parse_route(body["route"])
                 elif "out" in body:

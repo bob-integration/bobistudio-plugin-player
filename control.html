@@ -8,22 +8,6 @@
     <span data-i18n="plugin.player.storage_all">Stockage : tous les projets (aucun projet assigné)</span>
   </div>
 
-  <!-- ── Source ─────────────────────────────────────────────────────────── -->
-  <div class="plb-source">
-    <select class="plb-files"><option value="" data-i18n="plugin.player.files_avail">— fichiers disponibles —</option></select>
-    <button class="plb-refresh btn" data-i18n-title="plugin.player.refresh_tip" title="Rafraîchir la liste">↻</button>
-    <input class="plb-file" data-i18n-ph="plugin.player.file_ph" placeholder="clip.mp4 · sous-dossier/clip.mp4 · http(s)://…">
-    <button class="plb-load btn" data-i18n="plugin.player.load">Charger</button>
-    <button class="plb-add btn" data-i18n-title="plugin.player.add_tip" title="Ajouter à la playlist">+ Playlist</button>
-  </div>
-  <!-- Serveur réseau : on y NAVIGUE ; charger = copie locale puis lecture -->
-  <div class="plb-net" hidden>
-    <span class="plb-net-lbl" data-i18n="plugin.player.net_label">Serveur réseau</span>
-    <span class="plb-net-path"></span>
-    <select class="plb-net-list"></select>
-    <span class="plb-net-copy"></span>
-  </div>
-
   <div class="plb-grid">
 
     <!-- ── Colonne principale : écran + timeline + transport ────────────── -->
@@ -104,10 +88,14 @@
       </div>
 
       <!-- Playlist / Rundown (colonne principale : a besoin de place) -->
-      <div class="plb-panel plb-playlist-panel">
+      <!-- Média (lecture d'un fichier seul) | Playlist (rundown) : le même panneau, deux vues -->
+      <div class="plb-panel plb-playlist-panel" data-view="media">
         <div class="plb-panel-head">
-          <span>Playlist / Rundown</span>
-          <span class="plb-pl-opts">
+          <span class="plb-view-sw" role="tablist">
+            <button type="button" role="tab" class="plb-view-btn" data-view="media" data-i18n="plugin.player.view_media">Média</button>
+            <button type="button" role="tab" class="plb-view-btn" data-view="playlist"><span data-i18n="plugin.player.view_playlist">Playlist</span> <span class="plb-view-n"></span></button>
+          </span>
+          <span class="plb-pl-opts plb-pl-only">
             <label class="switch" data-i18n-title="plugin.player.autochain_tip" title="Auto-enchaînement">
               <input type="checkbox" class="plb-pl-auto"><span class="slider"></span></label>
             <span>Auto</span>
@@ -115,21 +103,35 @@
               <input type="checkbox" class="plb-pl-loop"><span class="slider"></span></label>
             <span>Loop</span>
           </span>
-          <button class="plb-savelist btn" data-i18n-title="plugin.player.save_pl_tip" title="Enregistrer la playlist dans le stockage" data-i18n="plugin.player.save">Enregistrer</button>
-          <span class="plb-lists-wrap">
+          <button class="plb-savelist btn plb-pl-only" data-i18n-title="plugin.player.save_pl_tip" title="Enregistrer la playlist dans le stockage" data-i18n="plugin.player.save">Enregistrer</button>
+          <span class="plb-lists-wrap plb-pl-only">
             <button class="plb-loadlist-btn btn" data-i18n-title="plugin.player.load_pl_tip" title="Charger une playlist du stockage" data-i18n="plugin.player.load_pl">Charger ▾</button>
             <div class="plb-lists-pop" hidden></div>
           </span>
-          <span class="plb-cols-wrap">
+          <span class="plb-cols-wrap plb-pl-only">
             <button class="plb-cols-btn btn" data-i18n-title="plugin.player.columns_tip" title="Choisir les colonnes affichées">Colonnes ▾</button>
             <div class="plb-cols-pop" hidden></div>
           </span>
         </div>
-        <div class="plb-pl-scroll">
+        <div class="plb-media-view">
+          <img class="plb-mv-thumb" alt="" hidden>
+          <div class="plb-mv-body">
+            <div class="plb-mv-name" data-i18n="plugin.player.lib_nothing">Aucun média chargé</div>
+            <div class="plb-mv-path"></div>
+            <dl class="plb-mv-facts"></dl>
+            <div class="plb-mv-empty" data-i18n="plugin.player.mv_empty">Choisissez un média dans la bibliothèque, en bas : double-clic pour le charger.</div>
+            <div class="plb-mv-acts">
+              <button type="button" class="btn plb-mv-add" data-i18n="plugin.player.mv_add" hidden>+ Ajouter à la playlist</button>
+              <button type="button" class="btn plb-mv-thumbbtn" data-i18n="plugin.player.info_btn" hidden>Infos…</button>
+              <span class="plb-net-copy"></span>
+            </div>
+          </div>
+        </div>
+        <div class="plb-pl-scroll plb-pl-only">
           <table class="plb-pl-table"><thead></thead><tbody></tbody></table>
           <div class="plb-pl-empty" hidden data-i18n="plugin.player.pl_empty">Playlist vide — « + Playlist » pour ajouter des clips.</div>
         </div>
-        <div class="plb-pl-foot">
+        <div class="plb-pl-foot plb-pl-only">
           <button class="plb-prev btn">◀ Prev</button>
           <button class="plb-next btn">Next ▶</button>
           <button class="plb-take btn btn-green" data-i18n-title="plugin.player.to_air_tip" title="Envoyer le clip sélectionné à l'antenne (lecture)">TAKE</button>
@@ -165,12 +167,118 @@
       </div>
 
       <div class="plb-panel plb-audio-panel">
-        <div class="plb-panel-head"><span data-i18n="plugin.player.audio_8ch">Audio · 8 canaux</span></div>
+        <div class="plb-panel-head"><span data-i18n="plugin.player.audio_8ch">Audio · 8 canaux</span>
+          <button type="button" class="btn plb-route-btn" data-i18n="plugin.player.route_open">Routage…</button></div>
         <div class="plb-meters"></div>
+        <dialog class="plb-route-dlg">
+          <div class="plb-rt-head"><span><span data-i18n="plugin.player.route_title">Routage audio</span><span class="plb-rt-title-file"></span></span>
+            <span class="plb-rt-acts">
+              <button type="button" class="btn plb-rt-identity" data-i18n="plugin.player.route_identity">1:1</button>
+              <button type="button" class="btn plb-rt-mute" data-i18n="plugin.player.route_mute_all">Tout couper</button>
+              <button type="button" class="btn plb-rt-close" data-i18n="plugin.player.route_close">Fermer</button>
+            </span></div>
+          <div class="plb-rt-scroll"><table class="plb-rt-grid"></table></div>
+          <p class="plb-rt-solo" hidden></p>
+          <p class="plb-rt-empty" hidden data-i18n="plugin.player.route_no_source">Aucun média chargé : les canaux source apparaîtront au chargement d'un clip.</p>
+          <p class="plb-rt-help" data-i18n="plugin.player.route_help">Une ligne par sortie, une colonne par canal du clip. Un clic pose le point ; un second clic coupe la sortie. Une sortie ne reçoit qu'un canal. Les deux lignes monitoring choisissent ce qu'on entend dans le monitoring, sans toucher à l'antenne.</p>
+        </dialog>
       </div>
 
     </div>
   </div>
+
+  <!-- ── Bibliothèque : on y choisit ce qu'on charge ou ajoute à la playlist ─ -->
+  <div class="plb-panel plb-lib">
+    <div class="plb-lib-bar">
+      <div class="plb-lib-tabs" role="tablist">
+        <button type="button" role="tab" class="plb-lib-tab on" data-tab="local" data-i18n="plugin.player.lib_tab_base">Médias</button>
+        <button type="button" role="tab" class="plb-lib-tab" data-tab="net" data-i18n="plugin.player.lib_tab_net" hidden>Serveur réseau</button>
+        <button type="button" role="tab" class="plb-lib-tab" data-tab="recent" data-i18n="plugin.player.lib_tab_recent">Récents</button>
+        <button type="button" role="tab" class="plb-lib-tab" data-tab="url" data-i18n="plugin.player.lib_tab_url">Adresse</button>
+      </div>
+      <input class="plb-lib-search" type="search" data-i18n-ph="plugin.player.lib_filter" placeholder="Filtrer par nom ou dossier…">
+      <span class="plb-lib-count"></span>
+      <button type="button" class="btn plb-lib-refresh" data-i18n-title="plugin.player.refresh_tip" title="Rafraîchir la liste">↻</button>
+    </div>
+    <div class="plb-lib-crumbs" hidden></div>
+    <div class="plb-lib-url" hidden>
+      <input class="plb-file" data-i18n-ph="plugin.player.file_ph" placeholder="clip.mp4 · sous-dossier/clip.mp4 · http(s)://…">
+      <button type="button" class="plb-load btn" data-i18n="plugin.player.load">Charger</button>
+      <button type="button" class="plb-add btn" data-i18n="plugin.player.lib_add">+ Playlist</button>
+    </div>
+    <div class="plb-lib-scroll">
+      <table class="plb-lib-table">
+        <thead><tr>
+          <th class="plb-lib-c-name" data-i18n="plugin.player.lib_col_name">Nom</th>
+          <th data-i18n="plugin.player.lib_col_dur">Durée</th>
+          <th data-i18n="plugin.player.lib_col_fmt">Format</th>
+          <th data-i18n="plugin.player.lib_col_audio">Audio</th>
+          <th class="plb-lib-c-where" data-i18n="plugin.player.lib_col_where">Copie locale</th>
+          <th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="plb-lib-hint" data-i18n="plugin.player.lib_hint">Double-clic : charger, calé sur la première image. Glisser une ligne sur la playlist : l'y ajouter.</p>
+  </div>
+
+  <!-- Fiche d'un média de la base : infos, métadonnées, emplacements, vignette -->
+  <dialog class="plb-info-dlg">
+    <div class="plb-if-top">
+      <img class="plb-if-thumb" alt="" hidden>
+      <div class="plb-if-title"><div class="plb-if-name"></div>
+        <div class="plb-if-tabs" role="tablist">
+          <button type="button" role="tab" class="plb-if-tab" data-t="info" data-i18n="plugin.player.if_tab_info">Infos</button>
+          <button type="button" role="tab" class="plb-if-tab" data-t="meta" data-i18n="plugin.player.if_tab_meta">Métadonnées</button>
+          <button type="button" role="tab" class="plb-if-tab" data-t="where" data-i18n="plugin.player.if_tab_where">Emplacements</button>
+          <button type="button" role="tab" class="plb-if-tab" data-t="thumb" data-i18n="plugin.player.if_tab_thumb">Vignette</button>
+        </div>
+      </div>
+      <button type="button" class="btn plb-if-close" data-i18n="plugin.player.route_close">Fermer</button>
+    </div>
+    <div class="plb-if-pane" data-t="info"><dl class="plb-mv-facts"></dl></div>
+    <div class="plb-if-pane" data-t="meta" hidden>
+      <div class="plb-if-form"></div>
+      <div class="plb-if-acts"><span class="plb-th-sp"></span><button type="button" class="btn btn-green plb-if-save" data-i18n="plugin.player.if_save">Enregistrer</button></div>
+    </div>
+    <div class="plb-if-pane" data-t="where" hidden>
+      <div class="plb-rt-scroll"><table class="plb-if-table"><tbody class="plb-if-copies"></tbody></table></div>
+      <div class="plb-if-acts"><span class="plb-th-sp"></span><button type="button" class="btn plb-if-delall" data-i18n="plugin.player.if_del_all">Supprimer le média (toutes les copies)…</button></div>
+    </div>
+    <div class="plb-if-pane" data-t="thumb" hidden>
+      <img class="plb-if-thumbbig" alt="" hidden>
+      <p class="plb-if-thumbnote"></p>
+      <div class="plb-if-acts">
+        <button type="button" class="btn plb-if-thumbreset" data-i18n="plugin.player.thumb_reset">Par défaut</button>
+        <span class="plb-th-sp"></span>
+        <button type="button" class="btn btn-green plb-if-thumbbtn" data-i18n="plugin.player.if_thumb_pick">Choisir l'image…</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Choix de la vignette d'un média -->
+  <dialog class="plb-thumb-dlg">
+    <div class="plb-rt-head"><span><span data-i18n="plugin.player.thumb_title">Vignette</span> · <span class="plb-th-name"></span></span></div>
+    <div class="plb-th-grid">
+      <figure><img class="plb-th-img" alt=""><figcaption data-i18n="plugin.player.thumb_new">Nouvelle</figcaption></figure>
+      <figure class="plb-th-small"><img class="plb-th-cur" alt=""><figcaption data-i18n="plugin.player.thumb_current">Actuelle</figcaption></figure>
+    </div>
+    <input type="range" class="plb-th-range" min="0" value="0" step="0.04" data-i18n-title="plugin.player.thumb_range" title="Position dans le média">
+    <div class="plb-th-ctl">
+      <button type="button" class="btn" data-step="-1" data-unit="s">−1 s</button>
+      <button type="button" class="btn" data-step="-1" data-unit="f">◀|</button>
+      <span class="plb-th-tc">00:00:00:00</span>
+      <button type="button" class="btn" data-step="1" data-unit="f">|▶</button>
+      <button type="button" class="btn" data-step="1" data-unit="s">+1 s</button>
+      <button type="button" class="btn plb-th-player" data-i18n="plugin.player.thumb_from_player">Image du player</button>
+    </div>
+    <div class="plb-th-acts">
+      <button type="button" class="btn plb-th-reset" data-i18n="plugin.player.thumb_reset">Par défaut</button>
+      <span class="plb-th-sp"></span>
+      <button type="button" class="btn plb-th-cancel" data-i18n="plugin.player.route_close">Fermer</button>
+      <button type="button" class="btn btn-green plb-th-save" data-i18n="plugin.player.thumb_save">Utiliser cette image</button>
+    </div>
+  </dialog>
 
   <div class="plb-status">…</div>
 </div>

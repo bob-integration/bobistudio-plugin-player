@@ -80,8 +80,20 @@ Dans **Médias → Stockage** : cocher un ou plusieurs fichiers vidéo, puis cli
 
 ## Audio
 
-8 canaux, VU-mètres par canal, mute/solo/gain par canal à chaud (`/audio`). Le gain va de 0 (coupé)
-à ×4 (+12 dB) par canal ; mute et solo se pilotent indépendamment par canal.
+8 sorties antenne, VU-mètres par sortie, gain/mute/solo par sortie à chaud (`/audio`). Le gain va de
+0 (coupé) à ×4 (+12 dB).
+
+- **Routage** : sous chaque vu-mètre, le canal du clip que reçoit la sortie. « Routage… » ouvre la
+  matrice : une ligne par sortie, une colonne par canal du clip.
+- **M (mute)** coupe la sortie à l'antenne.
+- **Monitoring** : un flux d'écoute à part (`<hostname>_monitor`, 2 canaux) que le monitoring WebRTC
+  écoute. Par défaut il reçoit les canaux 1 et 2 du clip ; les deux lignes « monitoring G/D » de la
+  matrice en choisissent d'autres. Il ne change rien à l'antenne.
+- **S (solo)** est une écoute, comme sur une console : il ne coupe RIEN à l'antenne. Tant qu'un S est
+  allumé, le monitoring entend les sorties en solo, telles qu'elles partent (après routage, gain et
+  mute) : une sortie sur les deux côtés, deux sorties en gauche/droite, plus de deux mélangées. Sans S,
+  le monitoring revient aux lignes de la matrice. (Image média ≥ 0.27 ; avant, S coupait les autres
+  sorties à l'antenne, et le player ne le transmet plus à un élément aussi ancien.)
 
 ## Sortie
 

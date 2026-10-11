@@ -92,21 +92,410 @@ window.MXLPlugins["player"] = {
       return `${pad(h)}:${pad(m)}:${pad(s)}:${pad(ff)}`;
     }
 
-    // ── liste de fichiers ───────────────────────────────────────────────
-    async function loadFiles(){
-      const sel = $('.plb-files'); const cur = sel.value;
-      try{
-        const data = await (await api('/files')).json();
-        sel.innerHTML = '<option value="">' + T('plugin.player.files_avail_n', '— fichiers disponibles ({n}) —')
-                          .replace('{n}', (data.files||[]).length) + '</option>';
-        (data.files||[]).forEach(f=>{
-          const o=document.createElement('option');
-          o.value=f.path; o.textContent=`${f.path} (${fmtSize(f.size)})`;
-          if(f.recording) o.textContent = '● ' + o.textContent + ' — ' + T('plugin.player.recording_file','en cours d\'enregistrement');
-          sel.appendChild(o);
+    // ── BIBLIOTHÈQUE (en bas) : seul endroit où l'on choisit un média ──────
+    // Onglets : volume média (récursif, filtrable), serveur réseau (navigation par dossier, copie
+    // locale au chargement), récents, adresse libre. La fiche technique (durée, format, pistes)
+    // arrive par lots de /media_info : le volume compte des centaines de fichiers, on ne sonde que
+    // ce qui est affiché.
+    const LIB_MAX = 300;                       // lignes rendues au plus (affiner par le filtre)
+    // Onglet « Médias » = la BASE DES MÉDIAS de l'orchestrateur (/api/media/assets), pas le disque :
+    // on y parcourt les médias sans savoir où ils sont ; `local_path` dit s'il y a une copie que CE
+    // player voit (son nœud, le dossier de son projet). Les autres onglets restent des fichiers.
+    let lib = { tab:'local', files:[], recent:[], info:{}, net:{path:'', dirs:[], files:[]}, q:'',
+                assets:[], byPath:{}, regOk:true };
+    // Fiche technique de la base → forme des fiches du player (fmtFmt / fmtAudio).
+    function techInfo(t){ if(!t) return null; const v=t.video||{};
+      return {duration:t.duration||0, width:v.width||0, height:v.height||0, fps:v.fps||0, scan:v.scan||'',
+              vcodec:v.codec||'', audio:(t.audio||[]).map(a=>({channels:a.channels||0, codec:a.codec||''}))}; }
+    function assetThumb(a){ return `/api/media/assets/${encodeURIComponent(a.id)}/thumb${a.thumb&&a.thumb.v?'?v='+encodeURIComponent(a.thumb.v):''}`; }
+    let _libProbe = false;
+    function fmtDur(s){ if(!(s>0)) return '—'; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
+      return (h? h+':'+String(m).padStart(2,'0') : m)+':'+String(x).padStart(2,'0'); }
+    function fmtFmt(i){ if(!i) return ''; if(!i.width) return i.audio&&i.audio.length ? T('plugin.player.lib_audio_only','audio seul') : '';
+      const r = i.fps ? (i.scan==='i' ? Math.round(i.fps*2)+'i' : (Math.round(i.fps*100)/100)+'p') : '';
+      return `${i.height||i.width}${r ? ' '+r : ''} ${String(i.vcodec||'').toUpperCase()}`.trim(); }
+    function fmtAudio(i){ if(!i) return ''; const a=i.audio||[]; if(!a.length) return '—';
+      const mono=a.every(x=>x.channels===1), same=a.every(x=>x.channels===a[0].channels);
+      if(mono) return a.length===1 ? 'mono' : `${a.length} × mono`;
+      if(same && a[0].channels===2) return a.length===1 ? T('plugin.player.lib_stereo','stéréo') : `${a.length} × ${T('plugin.player.lib_stereo','stéréo')}`;
+      return a.map(x=>x.channels+' can.').join(' + '); }
+    function libRows(){
+      const q=lib.q;
+      if(lib.tab==='net'){
+        const base = lib.net.path ? lib.net.path+'/' : '';
+        const rows = [];
+        if(lib.net.path) rows.push({dir:'..', name:'..'});
+        lib.net.dirs.filter(n=>!q||n.toLowerCase().includes(q)).forEach(n=>rows.push({dir:n, name:n}));
+        lib.net.files.filter(f=>!q||f.name.toLowerCase().includes(q)).forEach(f=>{
+          const aid=(lib.net.imported||{})[base+f.name], a=aid && lib.assets.find(x=>x.id===aid);
+          rows.push({path:'ext:'+base+f.name, name:f.name, size:f.size, net:true, inBase:aid||null, asset:null, baseAsset:a||null});
         });
-        if(cur) sel.value=cur;
+        return rows;
+      }
+      if(lib.tab==='local'){
+        return lib.assets.filter(a=>!q || a.name.toLowerCase().includes(q) || JSON.stringify(a.meta||{}).toLowerCase().includes(q))
+          .map(a=>({asset:a, aid:a.id, name:a.name, path:a.local_path||'', info:techInfo(a.tech), recording:a.growing}));
+      }
+      const src = lib.recent.map(p=>lib.files.find(f=>f.path===p) || {path:p, gone:!p.startsWith('http')});
+      return src.filter(f=>!q || f.path.toLowerCase().includes(q)).map(f=>{
+        const a=lib.byPath[f.path];
+        return a ? {...f, asset:a, aid:a.id, name:a.name, info:techInfo(a.tech)} : {...f, name:baseName(f.path)};
+      });
+    }
+    function libRender(){
+      const rows=libRows(), tb=$('.plb-lib-table tbody');
+      const shown=rows.slice(0, LIB_MAX);
+      $('.plb-lib-count').textContent = rows.length>LIB_MAX
+        ? T('plugin.player.lib_count_more','{n} sur {t} — affinez le filtre').replace('{n}',LIB_MAX).replace('{t}',rows.length)
+        : T('plugin.player.lib_count','{n} éléments').replace('{n}',rows.length);
+      if(!shown.length){
+        const msg = lib.tab==='recent' ? T('plugin.player.lib_no_recent','Aucun média chargé récemment.')
+          : lib.tab==='local' && !lib.regOk ? T('plugin.player.lib_reg_ko','Base des médias inaccessible.')
+          : lib.tab==='local' && !lib.q ? T('plugin.player.lib_reg_empty','Aucun média dans la base. On en importe depuis l\'onglet Serveur réseau, ou dans Réglages → Médias → Base des médias.')
+          : lib.q ? T('plugin.player.lib_no_match','Rien ne correspond au filtre.')
+          : T('plugin.player.lib_empty','Aucun média ici.');
+        tb.innerHTML=`<tr><td colspan="6" class="plb-lib-empty">${esc(msg)}</td></tr>`; return;
+      }
+      const cur=S.file||'', cp=S.ext_copy||{};
+      tb.innerHTML = shown.map((r,k)=>{
+        if(r.dir!=null) return `<tr class="plb-lib-dir" data-dir="${esc(r.dir)}"><td class="plb-lib-c-name" colspan="6">
+            <span class="plb-lib-ico" aria-hidden="true">${r.dir==='..'?'⬆':'📁'}</span> ${esc(r.name)}</td></tr>`;
+        const i = r.info || lib.info[r.path];
+        const a = r.asset;
+        const folder = r.net || a ? '' : r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : '';
+        let badge='';
+        if(r.recording) badge=`<span class="plb-lib-badge rec">${esc(T('plugin.player.lib_recording','en cours'))}</span>`;
+        if(r.gone) badge=`<span class="plb-lib-badge">${esc(T('plugin.player.lib_gone','introuvable'))}</span>`;
+        if(r.inBase) badge=`<span class="plb-lib-badge ok">${esc(T('plugin.player.lib_in_base','dans la base'))}</span>`;
+        if(r.net && cp.state==='copie' && cp.src && r.path.endsWith('/'+cp.src.split('/').pop()) && cp.total)
+          badge=`<span class="plb-lib-badge">${esc(T('plugin.player.lib_copying','copie {p} %').replace('{p}',Math.floor(100*cp.done/cp.total)))}</span>`;
+        const thumb = a ? (i && i.width ? `<img class="plb-lib-thumb" loading="lazy" alt="" src="${assetThumb(a)}">` : `<span class="plb-lib-thumb"></span>`)
+          : (!r.net && !r.gone && !/^https?:/.test(r.path) && (!i || i.width))
+          ? `<img class="plb-lib-thumb" loading="lazy" alt="" src="${thumbUrl(r.path, r.thumb)}">`
+          : `<span class="plb-lib-thumb"></span>`;
+        // Copie locale : présente pour CE player / ailleurs (nœuds) / hors ligne.
+        const where = !a ? (r.size ? fmtSize(r.size) : '')
+          : r.path ? `<span class="plb-lib-loc ok">${esc(T('plugin.player.lib_loc_here','ici'))}</span>`
+          : (a.available_nodes||[]).length ? `<span class="plb-lib-loc">${esc(T('plugin.player.lib_loc_on','sur {n}').replace('{n}', a.available_nodes.join(', ')))}</span>`
+          : `<span class="plb-lib-loc off">${esc(a.on_share ? T('plugin.player.lib_loc_share','sur un partage') : T('plugin.player.lib_loc_offline','hors ligne'))}</span>`;
+        const canLoad = !!r.path;
+        return `<tr class="plb-lib-row${r.path && r.path===cur?' is-loaded':''}${canLoad?'':' is-remote'}" draggable="${canLoad}" data-k="${k}" data-path="${esc(r.path)}" data-aid="${esc(r.aid||'')}">
+          <td class="plb-lib-c-name">${thumb}<span class="plb-lib-nm"><span title="${esc(r.path)}">${esc(r.name)}</span>${badge}
+            ${folder?`<small>${esc(folder)}</small>`:''}</span></td>
+          <td class="plb-lib-mono">${r.recording ? esc(T('plugin.player.lib_growing','croissant')) : i ? fmtDur(i.duration) : '…'}</td>
+          <td class="plb-lib-mono">${i ? esc(fmtFmt(i)) : ''}</td>
+          <td class="plb-lib-mono">${i ? esc(fmtAudio(i)) : ''}</td>
+          <td class="plb-lib-mono">${where}</td>
+          <td><span class="plb-lib-acts">${a ? `<button type="button" class="btn" data-act="info">${esc(T('plugin.player.info_btn','Infos…'))}</button>` : ''}<button type="button" class="btn" data-act="load"${canLoad?'':' disabled title="'+esc(T('plugin.player.lib_no_local','Pas de copie sur ce nœud'))+'"'}>${esc(T('plugin.player.load','Charger'))}</button><button type="button" class="btn" data-act="add"${canLoad?'':' disabled'}>${esc(T('plugin.player.lib_add','+ Playlist'))}</button></span></td>
+        </tr>`;
+      }).join('');
+      libProbe(shown);
+    }
+    async function libProbe(shown){
+      if(_libProbe || lib.tab==='net') return;
+      const want = shown.filter(r=>r.path && !r.asset && !r.info && !lib.info[r.path] && !r.gone && !r.recording && !/^https?:/.test(r.path))
+                        .slice(0, 16).map(r=>r.path);
+      if(!want.length) return;
+      _libProbe = true;
+      try{
+        const d = await (await api('/media_info',{files:want})).json();
+        Object.assign(lib.info, d.info||{});
+        want.forEach(p=>{ if(!lib.info[p]) lib.info[p]={duration:0, audio:[]}; });   // illisible : ne pas redemander en boucle
+      }catch(e){ _libProbe=false; return; }
+      _libProbe = false;
+      libRender();
+    }
+    async function loadFiles(){
+      try{
+        const d = await (await api('/library')).json();
+        lib.files = d.files||[]; lib.recent = d.recent||[];
+        lib.files.forEach(f=>{ if(f.info) lib.info[f.path]=f.info; });
+        $('.plb-lib-tab[data-tab="net"]').hidden = !d.network;
       }catch(e){ /* volume non monté / plugin down */ }
+      await loadAssets();
+      libRender();
+    }
+    async function loadAssets(){
+      try{
+        const r = await fetch(`/api/media/assets?vmid=${vmid}`);
+        if(!r.ok) throw new Error('HTTP '+r.status);
+        const d = await r.json();
+        lib.assets = d.assets||[]; lib.regOk = true;
+        lib.byPath = {}; lib.assets.forEach(a=>{ if(a.local_path) lib.byPath[a.local_path]=a; });
+      }catch(e){ lib.regOk = false; }
+    }
+    async function loadNet(path){
+      try{
+        const d = await (await api('/browse?path=' + encodeURIComponent(path||''))).json();
+        if(d.error){ toast(d.error,'error'); return; }
+        lib.net = {path:d.path||'', dirs:d.dirs||[], files:d.files||[], imported:{}};
+      }catch(e){ return; }
+      try{
+        const base = lib.net.path ? lib.net.path+'/' : '';
+        const r = await fetch('/api/media/share_status', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({vmid, paths: lib.net.files.map(f=>base+f.name)})});
+        if(r.ok) lib.net.imported = (await r.json()).imported || {};
+      }catch(e){}
+      const cr=$('.plb-lib-crumbs');
+      cr.textContent = T('plugin.player.net_label','Serveur réseau') + ' / ' + (lib.net.path || '');
+      libRender();
+    }
+    function libTab(t){
+      lib.tab=t;
+      $$('.plb-lib-tab').forEach(b=>{ const on=b.dataset.tab===t; b.classList.toggle('on',on); b.setAttribute('aria-selected',on); });
+      $('.plb-lib-url').hidden = t!=='url';
+      $('.plb-lib-crumbs').hidden = t!=='net';
+      $('.plb-lib-scroll').hidden = t==='url';
+      $('.plb-lib-search').hidden = t==='url';
+      $('.plb-lib-count').hidden = t==='url';
+      $('.plb-lib-c-where').textContent = t==='local' ? T('plugin.player.lib_col_where','Copie locale') : T('plugin.player.lib_col_size','Taille');
+      if(t==='net' && !lib.net.dirs.length && !lib.net.files.length) loadNet(lib.net.path);
+      else libRender();
+    }
+    $$('.plb-lib-tab').forEach(b=> b.onclick=()=>libTab(b.dataset.tab));
+    $('.plb-lib-search').oninput = e=>{ lib.q=e.target.value.trim().toLowerCase(); libRender(); };
+    $('.plb-lib-refresh').onclick = ()=>{ lib.tab==='net' ? loadNet(lib.net.path) : loadFiles(); };
+    const libBody=$('.plb-lib-table tbody');
+    libBody.onclick = e=>{
+      const d=e.target.closest('.plb-lib-dir');
+      if(d){ const n=d.dataset.dir; loadNet(n==='..' ? lib.net.path.split('/').slice(0,-1).join('/') : (lib.net.path?lib.net.path+'/':'')+n); return; }
+      const b=e.target.closest('[data-act]'), tr=e.target.closest('.plb-lib-row'); if(!b||!tr) return;
+      if(b.dataset.act==='load') load(tr.dataset.path, true);
+      else if(b.dataset.act==='info') openInfo(tr.dataset.aid);
+      else addToPlaylist(tr.dataset.path);
+    };
+    libBody.ondblclick = e=>{ const tr=e.target.closest('.plb-lib-row'); if(tr && tr.dataset.path) load(tr.dataset.path, true); };
+    libBody.addEventListener('dragstart', e=>{
+      const tr=e.target.closest('.plb-lib-row'); if(!tr) return;
+      e.dataTransfer.setData('application/x-bobi-media', tr.dataset.path);
+      e.dataTransfer.setData('text/plain', tr.dataset.path);
+      e.dataTransfer.effectAllowed='copy';
+    });
+    // Dépôt sur la playlist : ajout en fin de liste.
+    const plPanel=$('.plb-playlist-panel');
+    plPanel.addEventListener('dragover', e=>{ if(e.dataTransfer.types.includes('application/x-bobi-media')){ e.preventDefault(); plPanel.classList.add('is-drop'); } });
+    plPanel.addEventListener('dragleave', e=>{ if(!plPanel.contains(e.relatedTarget)) plPanel.classList.remove('is-drop'); });
+    plPanel.addEventListener('drop', e=>{
+      const f=e.dataTransfer.getData('application/x-bobi-media'); plPanel.classList.remove('is-drop');
+      if(f){ e.preventDefault(); addToPlaylist(f); _viewUser='playlist'; setView('playlist'); }
+    });
+    // ── Panneau Média | Playlist ───────────────────────────────────────────
+    // Vue automatique : Playlist quand on joue depuis la playlist (pl_index ≥ 0), Média sinon. Le
+    // choix de l'exploitant (clic sur le sélecteur) tient jusqu'au prochain changement de mode réel.
+    const plPanelEl=$('.plb-playlist-panel');
+    let _viewUser=null, _viewAuto=null;
+    function setView(v){
+      plPanelEl.dataset.view=v;
+      $$('.plb-view-btn').forEach(b=>{ const on=b.dataset.view===v; b.classList.toggle('on',on); b.setAttribute('aria-selected',on); });
+    }
+    $$('.plb-view-btn').forEach(b=> b.onclick=()=>{ _viewUser=b.dataset.view; setView(_viewUser); });
+    function syncView(){
+      const auto = (S.pl_index!=null && S.pl_index>=0) ? 'playlist' : 'media';
+      if(auto!==_viewAuto){ _viewAuto=auto; _viewUser=null; }
+      setView(_viewUser || auto);
+      const n=(S.playlist||[]).length; $('.plb-view-n').textContent = n ? '('+n+')' : '';
+    }
+    $('.plb-mv-add').onclick=()=>{ if(S.file) addToPlaylist(S.file); };
+    $('.plb-mv-thumbbtn').onclick=e=>{ if(e.currentTarget.dataset.aid) openInfo(e.currentTarget.dataset.aid); };
+    // ── Vignettes : la RÉFÉRENCE est stockée sur le volume (`.thumbs/`) ; `v` casse le cache ──
+    function thumbUrl(f, v){ return `/api/containers/${vmid}/plugin/thumb?file=${encodeURIComponent(f)}${v?'&v='+encodeURIComponent(v):''}`; }
+    const thDlg=$('.plb-thumb-dlg');
+    let _th={file:'', t:0, dur:0, timer:null};
+    function thPreview(){
+      clearTimeout(_th.timer);
+      _th.timer=setTimeout(()=>{ thDlg.querySelector('.plb-th-img').src=`/api/containers/${vmid}/plugin/thumb?file=${encodeURIComponent(_th.file)}&t=${_th.t.toFixed(3)}&w=480`; }, 180);
+      thDlg.querySelector('.plb-th-tc').textContent = tc(_th.t);
+      thDlg.querySelector('.plb-th-range').value = _th.t;
+    }
+    // Vignette d'un média de la BASE : l'aperçu passe par ce player (il faut une copie qu'il voit),
+    // l'image retenue est calculée et stockée par l'orchestrateur.
+    function openThumb(a){
+      const f=a.local_path || ''; const i=techInfo(a.tech)||{};
+      if(!f){ toast(T('plugin.player.thumb_no_local','Choix de l\'image : il faut une copie du média sur ce nœud'),'warning'); return; }
+      _th.aid=a.id; _th.file=f; _th.dur=Math.max(0, i.duration||0); _th.t=Math.min(_th.dur, (a.thumb&&a.thumb.t)||1);
+      thDlg.querySelector('.plb-th-name').textContent=a.name;
+      const rg=thDlg.querySelector('.plb-th-range'); rg.max=_th.dur||1; rg.step=1/(outFps||25);
+      thDlg.querySelector('.plb-th-cur').src=assetThumb(a);
+      thDlg.querySelector('.plb-th-player').hidden = S.file!==f;
+      thPreview();
+      if(!thDlg.open) thDlg.showModal();
+    }
+    thDlg.querySelector('.plb-th-range').oninput=e=>{ _th.t=parseFloat(e.target.value)||0; thPreview(); };
+    thDlg.querySelectorAll('[data-step]').forEach(b=> b.onclick=()=>{
+      _th.t=Math.max(0, Math.min(_th.dur, _th.t + parseFloat(b.dataset.step)/(b.dataset.unit==='f' ? (outFps||25) : 1))); thPreview(); });
+    thDlg.querySelector('.plb-th-player').onclick=()=>{ _th.t=Math.max(0, S.position||0); thPreview(); };
+    async function thSave(body){
+      const r=await regCall('POST', `/api/media/assets/${encodeURIComponent(_th.aid)}/thumb`, body);
+      if(!r) return;
+      await loadAssets(); _ldSig=''; renderLoaded(); libRender(); thDlg.close();
+      if(infoDlg.open) openInfo(_th.aid, 'thumb');
+      toast(T('plugin.player.thumb_saved','Vignette enregistrée'),'info');
+    }
+    // Appel à la base des médias (orchestrateur) ; erreur → toast, renvoie null.
+    async function regCall(method, url, body){
+      try{
+        const r=await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: body===undefined?undefined:JSON.stringify(body)});
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok || d.ok===false){ toast(d.error || (r.status===403 ? T('plugin.player.reg_forbidden','Droit « gestion des médias » requis') : 'HTTP '+r.status),'error'); return null; }
+        return d;
+      }catch(e){ toast(e.message,'error'); return null; }
+    }
+    // ── Fenêtre « Infos » d'un média de la base ─────────────────────────────
+    const infoDlg=$('.plb-info-dlg');
+    let _info=null;
+    function infoTab(t){
+      infoDlg.querySelectorAll('.plb-if-tab').forEach(b=>{ const on=b.dataset.t===t; b.classList.toggle('on',on); b.setAttribute('aria-selected',on); });
+      infoDlg.querySelectorAll('.plb-if-pane').forEach(p=>{ p.hidden = p.dataset.t!==t; });
+    }
+    infoDlg.querySelectorAll('.plb-if-tab').forEach(b=> b.onclick=()=>infoTab(b.dataset.t));
+    infoDlg.querySelector('.plb-if-close').onclick=()=>infoDlg.close();
+    infoDlg.addEventListener('click', ev=>{ if(ev.target===infoDlg) infoDlg.close(); });
+    function fieldInput(f, v){
+      const id='plb-if-'+f.key, val=v==null?'':v;
+      if(f.type==='longtext') return `<textarea id="${id}" data-k="${esc(f.key)}" rows="3">${esc(val)}</textarea>`;
+      if(f.type==='bool') return `<input type="checkbox" id="${id}" data-k="${esc(f.key)}" data-bool="1"${v?' checked':''}>`;
+      if(f.type==='enum') return `<select id="${id}" data-k="${esc(f.key)}"><option value=""></option>${(f.options||[]).map(o=>`<option${o===val?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+      const ty = f.type==='number' ? 'number' : f.type==='date' ? 'date' : 'text';
+      return `<input type="${ty}" id="${id}" data-k="${esc(f.key)}" value="${esc(val)}">`;
+    }
+    // ── Fiche technique lisible ──
+    const CODECS={h264:'H.264', hevc:'H.265', dnxhd:'DNxHD/HR', prores:'ProRes', mpeg2video:'MPEG-2', ffv1:'FFV1',
+                  aac:'AAC', mp3:'MP3', opus:'Opus', flac:'FLAC', ac3:'AC-3', eac3:'E-AC-3', mp2:'MPEG-1 L2'};
+    function codecName(c){ c=String(c||''); const m=c.match(/^pcm_([su])(\d+)/); if(m) return 'PCM '+m[2]+' '+T('plugin.player.if_bits','bits');
+      if(/^pcm_f(32|64)/.test(c)) return 'PCM float'; return CODECS[c] || c.toUpperCase(); }
+    function chName(n){ return n===1 ? 'mono' : n===2 ? T('plugin.player.lib_stereo','stéréo') : n===6 ? '5.1' : n+' '+T('plugin.player.if_ch','canaux'); }
+    // Pistes identiques regroupées : « 16 pistes mono · PCM 24 bits · 48 kHz » plutôt que 16 fois
+    // la même chose. Une ligne par groupe, dans l'ordre des pistes (n° de la première).
+    function audioGroups(au){
+      if(!au.length) return '—';
+      const g=[];
+      au.forEach((x,k)=>{ const key=[x.channels,x.codec,x.rate].join('|'); const last=g[g.length-1];
+        if(last && last.key===key) last.n++; else g.push({key, n:1, first:k+1, x}); });
+      const fmt=x=>[codecName(x.codec), x.rate ? (x.rate/1000)+' kHz' : ''].filter(Boolean);
+      if(g.length===1){ const {n,x}=g[0];
+        return [[(n>1 ? n+' '+T('plugin.player.if_tracks','pistes') : '1 '+T('plugin.player.if_track','piste'))+' '+chName(x.channels||0), ...fmt(x)].join(' · ')]; }
+      return g.map(({n,first,x})=>{
+        const head = n>1 ? T('plugin.player.if_tracks_n','Pistes {a}–{b}').replace('{a}',first).replace('{b}',first+n-1)
+                         : T('plugin.player.if_track_n','Piste {a}').replace('{a}',first);
+        return head+' : '+[chName(x.channels||0), ...fmt(x)].join(' · ');
+      });
+    }
+    function fmtVideo(v){
+      const rate = v.fps ? (v.scan==='i' ? Math.round(v.fps*2)+'i' : (Math.round(v.fps*100)/100)+'p') : '';
+      return [`${v.width}×${v.height}`, rate, codecName(v.codec)].filter(Boolean).join(' · '); }
+    function fmtColor(v){
+      const pf=String(v.pix_fmt||''), m=pf.match(/(4[24][024])p?(\d+)?/);
+      const samp = m ? `${m[1][0]}:${m[1][1]}:${m[1][2]} ${m[2]||8} ${T('plugin.player.if_bits','bits')}` : pf;
+      const cs=[v.primaries, v.transfer, v.matrix].filter(Boolean), uniq=[...new Set(cs)];
+      const space = uniq.length===1 ? uniq[0].toUpperCase().replace(/^BT(\d)/,'BT.$1') : cs.join(' / ');
+      return [samp, space].filter(Boolean).join(' · ') || '—'; }
+    async function openInfo(aid, tab){
+      let a;
+      try{ const r=await fetch('/api/media/assets/'+encodeURIComponent(aid)); if(!r.ok) throw new Error('HTTP '+r.status); a=await r.json(); }
+      catch(e){ toast(e.message,'error'); return; }
+      const la=lib.assets.find(x=>x.id===aid); a.local_path = la ? la.local_path : null;
+      _info=a;
+      const t=a.tech||{}, v=t.video||{}, m=a.meta||{};
+      infoDlg.querySelector('.plb-if-name').textContent = m.title || a.name;
+      const im=infoDlg.querySelector('.plb-if-thumb');
+      if(v.width){ im.src=assetThumb(a); im.hidden=false; } else im.hidden=true;
+      // Infos
+      const rows=[[T('plugin.player.if_file','Fichier'), a.name], [T('plugin.player.lib_col_dur','Durée'), fmtDur(t.duration)]];
+      if(v.width) rows.push([T('plugin.player.mv_video','Vidéo'), fmtVideo(v)], [T('plugin.player.if_color','Couleur'), fmtColor(v)]);
+      rows.push([T('plugin.player.lib_col_audio','Audio'), audioGroups(t.audio||[])]);
+      if(t.timecode) rows.push([T('plugin.player.if_tc','TC de départ'), t.timecode]);
+      rows.push([T('plugin.player.if_container','Conteneur'), t.container||'—'], [T('plugin.player.lib_col_size','Taille'), a.size?fmtSize(a.size):'—'],
+                [T('plugin.player.if_origin','Origine'), a.origin||'—'], [T('plugin.player.if_added','Entré dans la base'), (a.created_at||'').replace('T',' ')],
+                [T('plugin.player.if_id','Identifiant'), a.id]);
+      // Une valeur en LISTE = une ligne par élément (groupes de pistes audio).
+      infoDlg.querySelector('.plb-if-pane[data-t="info"] dl').innerHTML = rows.map(([k,v2])=>
+        `<dt>${esc(k)}</dt><dd>${Array.isArray(v2) ? v2.map(x=>`<div>${esc(x)}</div>`).join('') : esc(v2)}</dd>`).join('');
+      // Métadonnées
+      const base=[{key:'title',label:T('plugin.player.if_title','Titre'),type:'text'},{key:'description',label:T('plugin.player.if_desc','Description'),type:'longtext'},
+                  {key:'keywords',label:T('plugin.player.if_kw','Mots-clés'),type:'text'}];
+      infoDlg.querySelector('.plb-if-form').innerHTML = [...base, ...(a.fields||[])].map(f=>
+        `<label for="plb-if-${esc(f.key)}">${esc(f.label)}</label>${fieldInput(f, m[f.key])}`).join('');
+      // Emplacements
+      const cps=a.copies||[];
+      infoDlg.querySelector('.plb-if-copies').innerHTML = cps.length ? cps.map(c=>{
+        const st = c.state==='present' ? (c.growing ? T('plugin.player.if_growing','en écriture') : T('plugin.player.if_present','présente'))
+                 : c.state==='missing' ? T('plugin.player.if_missing','absente') : c.state;
+        const act = c.location==='share' ? ''
+          : c.state==='present' ? `<button type="button" class="btn" data-del-copy="${esc(c.node_id)}" data-path="${esc(c.path)}">${esc(T('plugin.player.if_del_copy','Supprimer cette copie'))}</button>`
+          : `<button type="button" class="btn" data-forget="${esc(c.node_id)}" data-path="${esc(c.path)}">${esc(T('plugin.player.if_forget','Oublier'))}</button>`;
+        return `<tr class="${c.state!=='present'?'is-off':''}"><td>${esc(c.location==='share'?T('plugin.player.if_share','Partage'):T('plugin.player.if_node','Nœud'))}</td>
+          <td>${esc(c.node)}</td><td class="mono">${esc(c.path)}</td><td>${esc(st)}${c.fingerprint_ok===false?' · ⚠ '+esc(T('plugin.player.if_fp_ko','contenu différent')):''}</td><td>${act}</td></tr>`;
+      }).join('') : `<tr><td colspan="5">${esc(T('plugin.player.if_no_copy','Aucune copie connue.'))}</td></tr>`;
+      infoDlg.querySelector('.plb-if-thumbbtn').disabled = !a.local_path || !v.width;
+      infoDlg.querySelector('.plb-if-thumbnote').textContent = !v.width ? T('plugin.player.if_no_video','Média sans vidéo.')
+        : a.local_path ? (a.thumb&&a.thumb.custom ? T('plugin.player.if_thumb_custom','Image choisie à {t}.').replace('{t}', tc(a.thumb.t||0)) : T('plugin.player.if_thumb_auto','Image automatique.'))
+        : T('plugin.player.thumb_no_local','Choix de l\'image : il faut une copie du média sur ce nœud');
+      const ti=infoDlg.querySelector('.plb-if-thumbbig'); if(v.width){ ti.src=assetThumb(a); ti.hidden=false; } else ti.hidden=true;
+      infoTab(tab||'info');
+      if(!infoDlg.open) infoDlg.showModal();
+    }
+    infoDlg.querySelector('.plb-if-save').onclick=async ()=>{
+      if(!_info) return;
+      const meta={};
+      infoDlg.querySelectorAll('.plb-if-form [data-k]').forEach(el=>{ meta[el.dataset.k] = el.dataset.bool ? el.checked : el.value; });
+      const r=await regCall('PATCH', '/api/media/assets/'+encodeURIComponent(_info.id), {meta});
+      if(!r) return;
+      toast(T('plugin.player.if_saved','Métadonnées enregistrées'),'info');
+      await loadAssets(); _ldSig=''; renderLoaded(); libRender(); openInfo(_info.id, 'meta');
+    };
+    infoDlg.querySelector('.plb-if-thumbbtn').onclick=()=>{ if(_info) openThumb(_info); };
+    infoDlg.querySelector('.plb-if-thumbreset').onclick=async ()=>{
+      if(!_info) return; _th.aid=_info.id; await thSave({reset:true});
+    };
+    infoDlg.querySelector('.plb-if-copies').onclick=async ev=>{
+      const d=ev.target.closest('[data-del-copy]'), f=ev.target.closest('[data-forget]');
+      if(!_info || (!d && !f)) return;
+      if(d){
+        const okc = window.mxlConfirm ? await window.mxlConfirm({danger:true, message:T('plugin.player.if_del_copy_confirm','Supprimer cette copie du disque ? Le média et ses métadonnées restent dans la base.')}) : false;
+        if(!okc) return;
+        if(!await regCall('DELETE', '/api/media/assets/'+encodeURIComponent(_info.id), {node_id:+d.dataset.delCopy, path:d.dataset.path})) return;
+      } else if(!await regCall('POST', '/api/media/assets/'+encodeURIComponent(_info.id)+'/forget', {node_id:+f.dataset.forget, path:f.dataset.path})) return;
+      await loadAssets(); libRender(); openInfo(_info.id, 'where');
+    };
+    infoDlg.querySelector('.plb-if-delall').onclick=async ()=>{
+      if(!_info) return;
+      const n=(_info.copies||[]).filter(c=>c.state==='present' && c.location!=='share').length;
+      const okc = window.mxlConfirm ? await window.mxlConfirm({danger:true, message:T('plugin.player.if_del_all_confirm','Supprimer le média « {m} » : ses {n} copie(s) sur les nœuds, ses métadonnées et sa vignette ? Les copies sur un partage réseau ne sont pas touchées.').replace('{m}', _info.name).replace('{n}', n)}) : false;
+      if(!okc) return;
+      if(!await regCall('DELETE', '/api/media/assets/'+encodeURIComponent(_info.id))) return;
+      infoDlg.close(); await loadAssets(); _ldSig=''; renderLoaded(); libRender();
+      toast(T('plugin.player.if_deleted','Média supprimé'),'info');
+    };
+    thDlg.querySelector('.plb-th-save').onclick=()=>thSave({t:_th.t});
+    thDlg.querySelector('.plb-th-reset').onclick=()=>thSave({reset:true});
+    thDlg.querySelector('.plb-th-cancel').onclick=()=>thDlg.close();
+    thDlg.addEventListener('click', ev=>{ if(ev.target===thDlg) thDlg.close(); });
+    // Vue Média : fiche du média chargé.
+    let _ldSig='';
+    function renderLoaded(){
+      syncView();
+      const f=S.file||'', asset=lib.byPath[f];
+      const i=(asset && techInfo(asset.tech)) || lib.info[f] || (lib.files.find(x=>x.path===f)||{}).info;
+      const lf=lib.files.find(x=>x.path===f);
+      const sig=f+'|'+(i?1:0)+'|'+(lf?lf.thumb||1:0)+'|'+(asset?asset.id+(asset.thumb&&asset.thumb.v)+asset.updated_at:''); if(sig===_ldSig) return; _ldSig=sig;
+      $('.plb-mv-name').textContent = f ? (asset ? ((asset.meta||{}).title || asset.name) : baseName(f)) : T('plugin.player.lib_nothing','Aucun média chargé');
+      $('.plb-mv-path').textContent = f && f.includes('/') ? f : '';
+      $('.plb-mv-empty').hidden = !!f;
+      $('.plb-mv-add').hidden = !f;
+      const facts=[];
+      if(i){
+        facts.push([T('plugin.player.lib_col_dur','Durée'), fmtDur(i.duration)]);
+        if(i.width) facts.push([T('plugin.player.mv_video','Vidéo'),
+          `${i.width}×${i.height} · ${fmtFmt(i)}`]);
+        facts.push([T('plugin.player.lib_col_audio','Audio'), fmtAudio(i)]);
+      }
+      if(lf && lf.size) facts.push([T('plugin.player.lib_col_size','Taille'), fmtSize(lf.size)]);
+      $('.plb-mv-facts').innerHTML = facts.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+      const im=$('.plb-mv-thumb');
+      const thumbOk = f && !/^https?:/.test(f) && (!i || i.width);
+      if(thumbOk){ im.src = asset ? assetThumb(asset) : thumbUrl(f, lf && lf.thumb); im.hidden=false; } else im.hidden=true;
+      const ib=$('.plb-mv-thumbbtn'); ib.hidden = !asset; ib.dataset.aid = asset ? asset.id : '';
+      if(f && !i && !asset && !/^https?:/.test(f)) api('/media_info',{files:[f]}).then(r=>r.json()).then(d=>{ Object.assign(lib.info,d.info||{}); _ldSig=''; renderLoaded(); }).catch(()=>{});
     }
 
     // ── timeline ────────────────────────────────────────────────────────
@@ -150,23 +539,28 @@ window.MXLPlugins["player"] = {
         const m=document.createElement('div'); m.className='plb-meter';
         m.innerHTML=`<div class="plb-meter-bar" title="Molette = gain"><div class="plb-meter-fill"></div><div class="plb-meter-peak"></div></div>
           <span class="plb-meter-ch">${c+1}</span>
-          <select class="plb-meter-src" title="${T('plugin.player.route_tip','Canal source envoyé sur cette sortie')}"></select>
-          <div class="plb-meter-btns"><button data-k="m" title="Mute">M</button><button data-k="s" title="Solo">S</button></div>`;
+          <button type="button" class="plb-meter-src" title="${T('plugin.player.route_tip','Canal source envoyé sur cette sortie')}">—</button>
+          <div class="plb-meter-btns"><button data-k="m" title="${T('plugin.player.mute_tip','Mute : coupe cette sortie à l\'antenne')}">M</button><button data-k="s" title="${T('plugin.player.solo_tip','Solo : écouter cette sortie dans le monitoring (l\'antenne n\'est pas touchée)')}">S</button></div>`;
         const bar=m.querySelector('.plb-meter-bar');
         bar.addEventListener('wheel', ev=>{ ev.preventDefault();
           audio.gain[c]=Math.max(0,Math.min(4,(audio.gain[c]??1)+(ev.deltaY<0?0.1:-0.1)));
           m.querySelector('.plb-meter-ch').textContent=Math.abs((audio.gain[c]||1)-1)<0.05?(c+1):((audio.gain[c]||1).toFixed(1)+'×');
           pushAudio();
         }, {passive:false});
-        // Routage : la sortie c reçoit le canal source choisi (0 = silence), à chaud.
-        m.querySelector('.plb-meter-src').onchange=ev=>{ api('/audio_route',{out:c+1, src:parseInt(ev.target.value)||0}); };
+        // Routage : l'étiquette dit ce que reçoit la sortie ; un clic ouvre la matrice sur sa ligne.
+        m.querySelector('.plb-meter-src').onclick=()=>openRouting(c);
         m.querySelector('[data-k="m"]').onclick=()=>{ audio.mute[c]=!audio.mute[c]; pushAudio(); renderAudioBtns(); };
-        m.querySelector('[data-k="s"]').onclick=()=>{ audio.solo[c]=!audio.solo[c]; pushAudio(); renderAudioBtns(); };
+        m.querySelector('[data-k="s"]').onclick=()=>{ audio.solo[c]=!audio.solo[c]; pushAudio(); renderAudioBtns(); if(rtDlg.open) drawRouting(); };
         host.appendChild(m);
       }
     }
-    let _audioT=null;
-    function pushAudio(){ clearTimeout(_audioT); _audioT=setTimeout(()=>api('/audio',audio),150); }
+    // Le /state du rafraîchissement (toutes les 100 ms en lecture) RÉÉCRIVAIT `audio` avant que le
+    // clic parte (envoi différé de 150 ms) : le bouton revenait, l'envoi portait l'ancienne valeur,
+    // et M/S « ne marchaient qu'une fois sur deux » (signalé le 2026-10-11). L'état local fait foi
+    // tant qu'un envoi est en attente et une seconde après.
+    let _audioT=null, _audioDirty=0;
+    function pushAudio(){ _audioDirty=Date.now(); clearTimeout(_audioT);
+      _audioT=setTimeout(()=>{ _audioDirty=Date.now(); api('/audio',audio); },150); }
     function renderAudioBtns(){
       $$('.plb-meter').forEach((m,c)=>{
         m.querySelector('[data-k="m"]').classList.toggle('on', !!audio.mute[c]);
@@ -176,20 +570,92 @@ window.MXLPlugins["player"] = {
     // Options des sélecteurs = canaux SOURCE du clip chargé (P1… pour une piste mono, P2.1… pour
     // une piste multicanal). Un canal routé absent du clip reste affiché « (absent) » : il sortira
     // en silence ici, mais le routage est conservé pour le clip suivant qui le porte.
-    let _srcSig='';
+    // Étiquette sous chaque vu-mètre = canal source reçu, lisible sans rien ouvrir : en couleur
+    // d'accent quand ce n'est pas le routage par défaut (sortie n ← canal n), barrée quand la
+    // sortie est muette (coupée, ou canal absent du clip). La matrice (pop-up) sert à modifier.
+    let _srcSig='', _sources=[], _route=[], _mon=[1,2], _monOk=false;
+    function srcLabel(i){ const x=_sources.find(x=>x.index===i); return x?x.label:String(i); }
     function renderRoute(sources, route){
       sources=sources||[]; route=route||[];
-      const sig=JSON.stringify([sources.map(x=>x.label), route]);
+      const mon=(S.audio&&S.audio.monitor)||[1,2], monOk=!!S.monitor_output;
+      const sig=JSON.stringify([sources.map(x=>x.label), route, mon, monOk]);
       if(sig===_srcSig) return; _srcSig=sig;
+      _sources=sources; _route=route.slice(); _mon=mon.slice(); _monOk=monOk;
       $$('.plb-meter').forEach((m,c)=>{
-        const sel=m.querySelector('.plb-meter-src'); if(!sel || sel===document.activeElement) return;
-        const cur=route[c]??(c+1);
-        let h=`<option value="0">—</option>`+sources.map(x=>`<option value="${x.index}">${x.label}</option>`).join('');
-        if(cur>sources.length) h+=`<option value="${cur}">${cur} ${T('plugin.player.route_absent','(absent)')}</option>`;
-        sel.innerHTML=h; sel.value=String(cur);
-        sel.classList.toggle('is-off', cur===0 || cur>sources.length);
+        const b=m.querySelector('.plb-meter-src'); if(!b) return;
+        const cur=route[c]??(c+1), off=cur===0, absent=cur>sources.length;
+        b.textContent = off ? '—' : srcLabel(cur);
+        b.classList.toggle('is-off', off || absent);
+        b.classList.toggle('is-moved', !off && !absent && cur!==c+1);
+        b.title = off ? T('plugin.player.route_off','Sortie coupée')
+                : absent ? srcLabel(cur)+' '+T('plugin.player.route_absent','(absent)')
+                : T('plugin.player.route_tip','Canal source envoyé sur cette sortie');
       });
+      if(rtDlg.open) drawRouting();
     }
+    // ── Matrice de routage : une ligne par sortie, une colonne par canal source du clip ──
+    const rtDlg=$('.plb-route-dlg');
+    let _rtFocus=-1;
+    function drawRouting(){
+      const n=Math.max(_sources.length, ..._route.filter(x=>x>0), ...(_monOk?_mon.filter(x=>x>0):[]));
+      const cols=[]; for(let i=1;i<=n;i++) cols.push(i);
+      let h='<thead><tr><th></th>'+cols.map(i=>`<th class="${i>_sources.length?'is-absent':''}">${srcLabel(i)}</th>`).join('')+'</tr></thead><tbody>';
+      for(let o=0;o<A_CH;o++){
+        const cur=_route[o]??(o+1);
+        h+=`<tr class="${o%2?'pair-end':''}${o===_rtFocus?' is-focus':''}"><th>${T('plugin.player.route_out','sortie')} ${o+1}</th>`+
+          cols.map(i=>`<td><button type="button" class="plb-rt-cell${cur===i?' on':''}" data-o="${o}" data-s="${i}"
+            aria-pressed="${cur===i}" aria-label="${T('plugin.player.route_out','sortie')} ${o+1} ← ${srcLabel(i)}"></button></td>`).join('')+'</tr>';
+      }
+      // Sortie MONITORING (écoute, 2 canaux) : mêmes colonnes, sans effet sur l'antenne. Un S allumé
+      // sous les vu-mètres prend la main sur ces deux lignes : elles passent en retrait.
+      const soloOn=(audio.solo||[]).some(Boolean);
+      if(_monOk){
+        const lr=[T('plugin.player.route_mon_l','monitoring G'), T('plugin.player.route_mon_r','monitoring D')];
+        for(let m=0;m<2;m++){
+          const cur=_mon[m]??(m+1);
+          h+=`<tr class="plb-rt-mon${m===0?' first':''}${soloOn?' is-overridden':''}"><th>${lr[m]}</th>`+
+            cols.map(i=>`<td><button type="button" class="plb-rt-cell${cur===i?' on':''}" data-m="${m}" data-s="${i}"
+              aria-pressed="${cur===i}" aria-label="${lr[m]} ← ${srcLabel(i)}"></button></td>`).join('')+'</tr>';
+        }
+      }
+      const t=rtDlg.querySelector('.plb-rt-grid'); t.innerHTML=h+'</tbody>';
+      const sn=rtDlg.querySelector('.plb-rt-solo');
+      if(sn){ const on=(audio.solo||[]).map((x,i)=>x?i+1:0).filter(Boolean);
+        sn.hidden = !(_monOk && on.length);
+        sn.textContent = T('plugin.player.route_solo_note','Écoute prise par le solo (sortie {o}) : les lignes monitoring reprennent la main quand aucun S n\'est allumé.').replace('{o}', on.join(', ')); }
+      rtDlg.querySelector('.plb-rt-empty').hidden = _sources.length>0;
+    }
+    async function setRoute(route){
+      _route=route.slice(); drawRouting();
+      await api('/audio_route',{route}); _srcSig=''; refresh();
+    }
+    function openRouting(focus){
+      _rtFocus = (typeof focus==='number') ? focus : -1;
+      drawRouting();
+      rtDlg.querySelector('.plb-rt-title-file').textContent = S.file ? ' · '+S.file.split('/').pop() : '';
+      if(!rtDlg.open) rtDlg.showModal();
+      const f=rtDlg.querySelector(_rtFocus>=0 ? `.plb-rt-cell[data-o="${_rtFocus}"]` : '.plb-rt-cell');
+      if(f) f.focus();
+    }
+    rtDlg.querySelector('.plb-rt-grid').onclick=ev=>{
+      const b=ev.target.closest('.plb-rt-cell'); if(!b) return;
+      if(b.dataset.m!=null){                    // ligne monitoring
+        const m=+b.dataset.m, src=+b.dataset.s, mon=_mon.slice();
+        mon[m] = (mon[m]===src) ? 0 : src;
+        _mon=mon; drawRouting();
+        api('/audio_route',{monitor:mon}).then(()=>{ _srcSig=''; refresh(); });
+        return;
+      }
+      const o=+b.dataset.o, src=+b.dataset.s, r=[];
+      for(let c=0;c<A_CH;c++) r.push(_route[c]??(c+1));
+      r[o] = (r[o]===src) ? 0 : src;           // re-clic sur le point posé = couper la sortie
+      setRoute(r);
+    };
+    rtDlg.querySelector('.plb-rt-identity').onclick=()=>{ const r=[]; for(let c=0;c<A_CH;c++) r.push(c+1); setRoute(r); };
+    rtDlg.querySelector('.plb-rt-mute').onclick=()=>setRoute(new Array(A_CH).fill(0));
+    rtDlg.querySelector('.plb-rt-close').onclick=()=>rtDlg.close();
+    rtDlg.addEventListener('click', ev=>{ if(ev.target===rtDlg) rtDlg.close(); });   // clic hors cadre
+    $('.plb-route-btn').onclick=()=>openRouting();
     function renderLevels(levels){
       $$('.plb-meter').forEach((m,c)=>{
         const v=Math.min(1,(levels&&levels[c])||0);
@@ -316,7 +782,12 @@ window.MXLPlugins["player"] = {
     }
     async function addToPlaylist(f){
       if(!f){ toast('Indiquez un fichier','warning'); return; }
-      if(f.startsWith('ext:')){            // fichier réseau : copié sur le nœud, PUIS ajouté
+      if(f.startsWith('ext:') && lib.regOk){
+        const lp=await importShare(f);
+        if(lp) return addToPlaylist(lp);
+        return;
+      }
+      if(f.startsWith('ext:')){            // repli sans base des médias : copie par le player
         const r = await (await api('/pl_add',{file:f})).json().catch(()=>({}));
         if(r && r.ok===false){ toast(r.error||'Erreur','error'); return; }
         toast(T('plugin.player.net_copy_then_add','Copie locale en cours, ajout à la playlist à la fin'),'info'); return;
@@ -332,46 +803,48 @@ window.MXLPlugins["player"] = {
     }
 
     // ── actions ─────────────────────────────────────────────────────────
-    async function load(f){
-      if(!f){ toast('Indiquez un fichier','warning'); return; }
-      if(f.startsWith('ext:')){            // fichier réseau : copié sur le nœud, PUIS chargé
-        const r = await (await api('/file',{file:f})).json().catch(()=>({}));
+    // cue=true : chargé calé sur sa 1re image, en pause (geste de la bibliothèque).
+    // ── Serveur réseau → BASE DES MÉDIAS : l'orchestrateur vérifie le fichier à la source (un
+    // fichier illisible n'est pas copié), le copie sur le nœud de ce player, l'enregistre (la source
+    // reste suivie comme copie « partage »). Renvoie le chemin local, ou null (erreur affichée).
+    let _impBusy=false;
+    async function importShare(f){
+      if(_impBusy){ toast(T('plugin.player.imp_busy','Un import est déjà en cours'),'warning'); return null; }
+      _impBusy=true;
+      try{
+        const st=await regCall('POST','/api/media/import_share',{vmid, path:f.slice(4)});
+        if(!st) return null;
+        toast(T('plugin.player.imp_start','Import dans la base : vérification puis copie de {n}…').replace('{n}', baseName(f)),'info');
+        for(;;){
+          await new Promise(r=>setTimeout(r,1500));
+          const j=await (await fetch('/api/media/scan')).json().catch(()=>({}));
+          if(j.running) continue;
+          if(j.error){ toast(j.error,'error'); return null; }
+          await loadAssets(); libRender();
+          return (j.result||{}).local_path || null;
+        }
+      } finally { _impBusy=false; }
+    }
+    async function load(f, cue){
+      if(!f){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
+      if(f.startsWith('ext:') && lib.regOk){
+        const lp=await importShare(f);
+        if(lp) return load(lp, cue);
+        return;
+      }
+      if(f.startsWith('ext:')){            // repli sans base des médias : copie par le player
+        const r = await (await api('/file',{file:f, cue:!!cue})).json().catch(()=>({}));
         if(r && r.ok===false){ toast(r.error||'Erreur','error'); return; }
         toast(T('plugin.player.net_copy_then_play','Copie locale en cours, lecture à la fin'),'info'); setTimeout(refresh,500); return;
       }
-      await api('/file',{file:f}); toast(T('plugin.player.playing_prefix','Lecture : ')+f,'info'); setTimeout(refresh,500);
+      await api('/file',{file:f, cue:!!cue});
+      toast((cue ? T('plugin.player.cued_prefix','Chargé : ') : T('plugin.player.playing_prefix','Lecture : '))+baseName(f),'info');
+      setTimeout(()=>{ refresh(); loadFiles(); },500);   // récents à jour
     }
 
-    // ── serveur réseau : navigation dossier par dossier ─────────────────
-    let netPath = '';
-    async function loadNet(path){
-      try{
-        const r = await api('/browse?path=' + encodeURIComponent(path||''));
-        const d = await r.json();
-        const box = $('.plb-net');
-        if(!d.available){ box.hidden = true; return; }
-        box.hidden = false;
-        if(d.error){ toast(d.error,'error'); return; }
-        netPath = d.path || '';
-        $('.plb-net-path').textContent = '/' + netPath;
-        const sel = $('.plb-net-list'); sel.innerHTML = '';
-        const add = (v, t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; sel.appendChild(o); };
-        add('', T('plugin.player.net_pick','— choisir —') + ` (${(d.dirs||[]).length} 📁, ${(d.files||[]).length} 🎞)`);
-        if(netPath) add('dir:..', '⬆ ..');
-        (d.dirs||[]).forEach(n=> add('dir:'+n, '📁 '+n));
-        (d.files||[]).forEach(f=> add('file:'+f.name, `🎞 ${f.name} (${fmtSize(f.size)})`));
-      }catch(e){ /* pas de serveur réseau sur ce conteneur */ }
-    }
-    $('.plb-net-list').onchange = (e)=>{
-      const v = e.target.value; if(!v) return;
-      if(v === 'dir:..'){ loadNet(netPath.split('/').slice(0,-1).join('/')); return; }
-      if(v.startsWith('dir:')){ loadNet((netPath ? netPath + '/' : '') + v.slice(4)); return; }
-      $('.plb-file').value = 'ext:' + (netPath ? netPath + '/' : '') + v.slice(5);
-    };
-    $('.plb-load').onclick    = ()=> load($('.plb-file').value.trim());
-    $('.plb-add').onclick     = ()=> addToPlaylist($('.plb-file').value.trim() || $('.plb-files').value);
-    $('.plb-refresh').onclick = ()=> loadFiles();
-    $('.plb-files').onchange  = (e)=>{ const v=e.target.value; if(v) $('.plb-file').value=v; };
+    $('.plb-load').onclick = ()=> load($('.plb-file').value.trim(), true);
+    $('.plb-add').onclick  = ()=> addToPlaylist($('.plb-file').value.trim());
+    $('.plb-file').onkeydown = e=>{ if(e.key==='Enter') load($('.plb-file').value.trim(), true); };
 
     $('.plb-play').onclick  = async ()=>{ await api('/play',{});  refresh(); };
     $('.plb-pause').onclick = async ()=>{ await api('/pause',{}); refresh(); };
@@ -445,7 +918,8 @@ window.MXLPlugins["player"] = {
     // Aperçu : route le moniteur global WebRTC sur la sortie de ce player.
     function monitorThis(){
       const hn=inst.hostname||''; if(!hn){ toast('Hostname inconnu','warning'); return; }
-      if(window.MXLMonitor){ window.MXLMonitor.send(hn,hn,hn+'_audio'); }
+      // Sortie MONITORING (2 canaux réglés dans la matrice) si l'élément la publie ; sinon l'antenne.
+      if(window.MXLMonitor){ window.MXLMonitor.send(hn,hn,hn+(S.monitor_output?'_monitor':'_audio')); }
       else toast('Moniteur indisponible','warning');
     }
     $('.plb-monitor').onclick = ()=>{ monitorThis(); if(window.MXLMonitor&&window.MXLMonitor.toggle) window.MXLMonitor.toggle(); };
@@ -571,6 +1045,8 @@ window.MXLPlugins["player"] = {
         else if(cp.state === 'erreur') cpEl.textContent = '⚠ ' + (cp.error || '');
         else cpEl.textContent = '';
       }
+      renderLoaded();
+      if(lib.tab==='net' && (s.ext_copy||{}).state==='copie') libRender();
       const recEl=$('.plb-b-rec');
       recEl.hidden = !s.recording_source;
       $('.plb-live').hidden = !s.recording_source;
@@ -605,7 +1081,10 @@ window.MXLPlugins["player"] = {
       $('.plb-pause').classList.toggle('on', !!s.paused && !s.playing);
       $('.plb-loop').checked = !!s.loop;
       $$('.plb-sp').forEach(b=> b.classList.toggle('on', Math.abs(parseFloat(b.dataset.sp)-(s.speed||1))<1e-3));
-      $('.plb-end-action').value = s.end_action||'freeze';
+      // Ne pas réécrire un menu OUVERT : le rafraîchissement périodique y remettait la valeur et
+      // le navigateur repositionnait la liste native (apparue à gauche de l'écran, 2026-10-11).
+      { const ea=$('.plb-end-action'), v=s.end_action||'freeze';
+        if(document.activeElement!==ea && ea.value!==v) ea.value=v; }
 
       // playlist
       $('.plb-pl-auto').checked=!!s.pl_auto; $('.plb-pl-loop').checked=!!s.pl_loop;
@@ -613,7 +1092,9 @@ window.MXLPlugins["player"] = {
       renderPlaylist();
 
       // audio
-      if(s.audio){ audio={ mute:(s.audio.mute||[]).slice(), solo:(s.audio.solo||[]).slice(), gain:(s.audio.gain||[]).slice() };
+      if(s.audio){
+        if(Date.now()-_audioDirty > 1000)
+          audio={ mute:(s.audio.mute||[]).slice(), solo:(s.audio.solo||[]).slice(), gain:(s.audio.gain||[]).slice() };
         renderAudioBtns(); renderRoute(s.audio_sources, s.audio.route); }
       renderLevels(s.levels);
 
@@ -638,7 +1119,6 @@ window.MXLPlugins["player"] = {
 
     buildMeters();
     loadFiles();
-    loadNet('');
     refresh();
     this._cleanup = ()=>{ clearTimeout(_timer); clearInterval(_vu);
       if(_tcRaf){ cancelAnimationFrame(_tcRaf); _tcRaf=null; }
