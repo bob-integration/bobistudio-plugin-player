@@ -465,8 +465,10 @@ def _growing_info(path):
     import re
     st = re.search(r"<status>\s*(\w+)\s*</status>", x)
     du = re.search(r"<duration>\s*([0-9.]+)\s*</duration>", x)
+    gr = re.search(r"<growing>\s*(\w*)\s*</growing>", x)
     return {{"recording": bool(st and st.group(1) == "recording"),
-            "duration": float(du.group(1)) if du else 0.0}}
+            "duration": float(du.group(1)) if du else 0.0,
+            "growing": gr.group(1) if gr else ""}}
 
 
 def _to_uri(path):
@@ -478,6 +480,12 @@ def _to_uri(path):
         return path
     uri = Gst.filename_to_uri(path)
     g = _growing_info(path)
+    if g and g["recording"] and g["growing"] == "avid":
+        # OP-Atom « growing » d'Avid (recorder ≥ 0.22) : GStreamer n'en reconnaît pas l'en-tête tant
+        # qu'il s'écrit (mesuré le 2026-10-11) — pas de lecture en différé ; lisible une fois clos.
+        log("%s : enregistrement Avid en cours — lisible par Media Composer, par le player seulement "
+            "une fois clos" % os.path.basename(path), "warning")
+        return uri
     if g and g["recording"]:
         if _GROWSRC:
             return _GROW_SCHEME + uri[len("file://"):]

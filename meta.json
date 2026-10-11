@@ -1,7 +1,10 @@
 {
-  "version": "0.28.0",
+  "version": "0.28.1",
   "date": "2026-10-11",
   "changes": {
+    "Enregistrement Avid en cours : pas de lecture en différé, et c'est dit (0.28.1)": [
+      "Un clip Avid OP-Atom « growing » (recorder ≥ 0.22) en cours d'écriture n'est pas suivi : GStreamer ne reconnaît pas l'en-tête « growing » d'Avid tant que le fichier s'écrit (mesuré le 2026-10-11). Le player le dit au journal au lieu de tenter bobigrowsrc ; le fichier vidéo `_v1.mxf` se relit une fois le clip clos."
+    ],
     "★ Lecture en différé d'un fichier en cours d'enregistrement (0.28.0)": [
       "★ Un fichier écrit par un recorder ≥ 0.20 en mode « lisible pendant l'enregistrement » (MOV fragmenté ou MXF) se relit PENDANT qu'il s'écrit : arrivé au bout de ce qui est écrit, le player attend la suite au lieu de finir. Source GStreamer `bobigrowsrc` (image média 0.22, URI bobigrow://), choisie d'après le sidecar du recorder (`<status>recording</status>`). Quand le sidecar passe à « closed », la fin du fichier redevient une fin de clip ; filet : 15 s sans octet neuf (recorder mort).",
       "Mesuré le 2026-10-11 sur dl360-1, 1080p50, recorder et player en conteneurs réels : MOV ProRes 422, MOV proxy x264 et MXF DNxHD HQ / ProRes HQ — 50 images neuves/s, retard stable sur l'enregistrement (8 s depuis le début, 3 s après « DIRECT »), seek dans la partie écrite, fin de clip 3 s après l'arrêt du recorder, aucun créneau manqué hors chargement.",
