@@ -1,7 +1,11 @@
 {
-  "version": "0.29.1",
+  "version": "0.29.2",
   "date": "2026-10-11",
   "changes": {
+    "★ Sortie entrelacée depuis une source 50p : un champ par image (0.29.2)": [
+      "★ Sortie 1080i25 (ou 29,97i) depuis une source PROGRESSIVE à cadence double : videorate gardait une image sur deux — la moitié de la résolution temporelle perdue, et un événement n'y tombait qu'à 40 ms près. L'élément `interlace` (motif 1:1, ordre de champs de la sortie) tisse désormais deux images successives en une trame, un champ par image, comme une caméra entrelacée. Inséré seulement dans ce cas (sortie entrelacée, source progressive, cadence double) ; ailleurs, chaîne inchangée.",
+      "Mesuré le 2026-10-11 sur le bus (banc_avsync_tai, sortie 1080i25 tff, source ProRes 1080p50 avsync) : bip − flash −19,98 ms AVANT, +0,02 ms APRÈS, sur 8 cycles ; 25 trames neuves/s, aucun créneau manqué. Banc natif en sortie 1080i25 (sources 25i et 50p) identique."
+    ],
     "★★ Médias AUDIO SEUL : ils sortaient muets (0.29.1)": [
       "★★ CORRIGÉ : un mp3, un wav — listés dans le navigateur — ne jouaient pas (playing=False, niveaux nuls, mesuré le 2026-10-11). L'élément cale son horloge de présentation sur la première IMAGE d'une tête ; sans pad vidéo, la tête ne démarrait jamais (défaut déjà présent dans le moteur Python). Une tête sans vidéo reçoit désormais une vidéo NOIRE synthétique qui porte l'horloge.",
       "Fin : la vidéo noire s'arrête à la date du DERNIER échantillon audio — l'élément tient jusqu'à 4 s d'audio d'avance, et recopier la fin de l'audio tout de suite coupait le clip jusqu'à 4 s trop tôt (aussitôt après un seek près de la fin). Seek : par le décodeur audio, la vidéo noire recalée sur la même position.",

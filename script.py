@@ -899,6 +899,24 @@ _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-as
 _NAT_QUEUE_BYTES = 128 << 20
 
 
+def _weave_for(st0):
+    """Sortie ENTRELACÉE depuis une source PROGRESSIVE à cadence double (50p → 25i, 59,94p →
+    29,97i) : `interlace` tisse deux images successives en une trame — un champ par image, comme
+    une caméra entrelacée. Sans lui, videorate gardait une image sur deux : le mouvement perdait
+    la moitié de sa résolution temporelle et un événement n'y tombait qu'à 40 ms près (bip 20 ms
+    avant le flash sur le bus, mesuré le 2026-10-11). Chaîne vide dans tous les autres cas."""
+    if not SCAN.startswith("interlaced") or st0 is None:
+        return ""
+    if (st0.get_string("interlace-mode") or "progressive") != "progressive":
+        return ""
+    ok, n, d = st0.get_fraction("framerate")
+    if not ok or not n or not d:
+        return ""
+    if abs((n / float(d)) - 2.0 * FPS_NUM / float(FPS_DEN)) > 0.01 * FPS_NUM / float(FPS_DEN):
+        return ""
+    return "interlace field-pattern=1:1 top-field-first=%s ! " % ("true" if SCAN == "interlaced_tff" else "false")
+
+
 def _native_queue_frames():
     samples = WIDTH * HEIGHT * {{"420": 1.5, "422": 2.0, "444": 3.0}}.get(CHROMA, 2.0)
     frame = samples * (2 if BIT_DEPTH > 8 else 1)
@@ -1019,8 +1037,8 @@ def _native_add_deck(uri, seek, rate, stop_s):
             if kind.startswith("video/") and not info["video"]:
                 info["video"] = True
                 b = Gst.parse_bin_from_description(
-                    "queue max-size-time=300000000 ! %s ! videorate ! "
-                    "capsfilter caps=\"%s\"" % (_vconvert(), _NAT_VCAPS), True)
+                    "queue max-size-time=300000000 ! %s ! %svideorate ! "
+                    "capsfilter caps=\"%s\"" % (_vconvert(), _weave_for(st0), _NAT_VCAPS), True)
                 sp = po.request_pad_simple("video_" + name)
                 info["vsrc"] = b
             elif kind.startswith("audio/"):
