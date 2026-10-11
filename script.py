@@ -1024,12 +1024,16 @@ def _native_add_deck(uri, seek, rate, stop_s):
                 sp = po.request_pad_simple("video_" + name)
                 info["vsrc"] = b
             elif kind.startswith("audio/"):
+                if info.get("apad0") is None:
+                    info["apad0"] = pad
                 ok, ch = st0.get_int("channels")
                 b = Gst.parse_bin_from_description(
                     "queue max-size-time=300000000 ! audioconvert ! audioresample ! capsfilter caps="
                     "\"audio/x-raw,format=F32LE,rate=%d,layout=interleaved,channels=%d\"" % (
                         A_SAMPLE_RATE, ch if ok and ch > 0 else 2), True)
                 sp = po.request_pad_simple("audio_%s_%d" % (name, info["na"]))
+                if info.get("abin0") is None:
+                    info["abin0"] = b
                 info["na"] += 1
             else:
                 b = Gst.ElementFactory.make("fakesink", None)
@@ -1062,6 +1066,8 @@ def _native_add_deck(uri, seek, rate, stop_s):
         pipe.add(dec)
     dec.sync_state_with_parent()
     ok = info["ready"].wait(8.0)
+    if ok and not info["video"] and info["na"] > 0:
+        _native_black_video(name, info, _on_pad)
     info["built"].set()
     if not ok:
         _log_engine("tête %s : aucune piste exposée en 8 s (%s)" % (name, uri))
@@ -1078,9 +1084,69 @@ def _native_add_deck(uri, seek, rate, stop_s):
         # Tête Avid : départ et arrêt déjà posés sur ses sources (cf. _avid_head).
         if info.get("avid"):
             return name
+        # Tête AUDIO SEUL : la branche vidéo est synthétique — le seek part par le décodeur audio
+        # (il repositionne toutes les pistes), et la vidéo noire est recalée sur la même position.
+        if info.get("black") is not None:
+            if not info["abin0"].get_static_pad("src").send_event(ev):
+                _log_engine("tête %s : seek audio refusé (%.2f s)" % (name, seek))
+            seg_ev = Gst.Event.new_seek(1.0, Gst.Format.TIME, Gst.SeekFlags.FLUSH, Gst.SeekType.SET, start,
+                                        Gst.SeekType.NONE, 0)
+            info["black"].send_event(seg_ev)
+            return name
         if not info["vsrc"].get_static_pad("src").send_event(ev):
             _log_engine("tête %s : seek refusé (%.2f s)" % (name, seek))
     return name
+
+
+def _native_black_video(name, info, on_pad):
+    """Média AUDIO SEUL (mp3, wav…) : une vidéo NOIRE synthétique donne l'horloge de présentation.
+    L'élément s'ancre sur la première IMAGE d'une tête ; sans pad vidéo, la tête ne démarrait
+    jamais et le média sortait MUET (mesuré le 2026-10-11 sur wav et mp3 : playing=False, niveaux
+    nuls). La vidéo noire finit quand l'audio finit (EOS recopié), donc le clip aussi."""
+    pipe = _nat["pipe"]
+    vts = Gst.ElementFactory.make("videotestsrc", None)
+    vts.set_property("pattern", "black")
+    # État VERROUILLÉ jusqu'au branchement : au premier chargement, le pipeline achevait le
+    # changement d'état asynchrone de la tête et faisait passer TOUS ses enfants en lecture — la
+    # source noire partait avant d'être reliée (« not-linked ») et la tête restait muette.
+    vts.set_locked_state(True)
+    pipe.add(vts)
+    info["black"] = vts
+    on_pad(None, vts.get_static_pad("src"))
+    info["bins"].append(vts)
+    vts.set_locked_state(False)
+    # Fin : la vidéo noire s'arrête à la date du DERNIER échantillon audio, pas à l'arrivée de la
+    # fin de l'audio — l'élément tient jusqu'à 4 s d'audio d'avance, et recopier l'EOS tout de
+    # suite coupait le clip 4 s trop tôt (aussitôt après un seek près de la fin, mesuré).
+    end = {{"t": None, "eos": False, "sent": False}}
+    ap = info.get("apad0")
+    if ap is not None:
+        def _apr(_p, pinfo):
+            if pinfo.type & Gst.PadProbeType.BUFFER:
+                b = pinfo.get_buffer()
+                if b.pts != Gst.CLOCK_TIME_NONE:
+                    t = b.pts + (b.duration if b.duration != Gst.CLOCK_TIME_NONE else 0)
+                    end["t"] = t if end["t"] is None else max(end["t"], t)
+            else:
+                ev = pinfo.get_event()
+                if ev is not None and ev.type == Gst.EventType.EOS:
+                    end["eos"] = True
+                elif ev is not None and ev.type == Gst.EventType.FLUSH_STOP:
+                    end.update(t=None, eos=False, sent=False)
+            return Gst.PadProbeReturn.OK
+        ap.add_probe(Gst.PadProbeType.BUFFER | Gst.PadProbeType.EVENT_DOWNSTREAM | Gst.PadProbeType.EVENT_FLUSH, _apr)
+
+        def _vpr(_p, pinfo):
+            b = pinfo.get_buffer()
+            if end["eos"] and end["t"] is not None and b.pts != Gst.CLOCK_TIME_NONE and b.pts >= end["t"]:
+                if not end["sent"]:
+                    end["sent"] = True
+                    threading.Thread(target=vts.send_event, args=(Gst.Event.new_eos(),), daemon=True).start()
+                return Gst.PadProbeReturn.DROP
+            return Gst.PadProbeReturn.OK
+        vts.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, _vpr)
+    vts.sync_state_with_parent()
+    log("tête %s : média sans vidéo — image noire, l'horloge suit l'audio" % name, "info")
 
 
 def _native_remove_deck(name):

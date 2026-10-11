@@ -1,7 +1,13 @@
 {
-  "version": "0.29.0",
+  "version": "0.29.1",
   "date": "2026-10-11",
   "changes": {
+    "★★ Médias AUDIO SEUL : ils sortaient muets (0.29.1)": [
+      "★★ CORRIGÉ : un mp3, un wav — listés dans le navigateur — ne jouaient pas (playing=False, niveaux nuls, mesuré le 2026-10-11). L'élément cale son horloge de présentation sur la première IMAGE d'une tête ; sans pad vidéo, la tête ne démarrait jamais (défaut déjà présent dans le moteur Python). Une tête sans vidéo reçoit désormais une vidéo NOIRE synthétique qui porte l'horloge.",
+      "Fin : la vidéo noire s'arrête à la date du DERNIER échantillon audio — l'élément tient jusqu'à 4 s d'audio d'avance, et recopier la fin de l'audio tout de suite coupait le clip jusqu'à 4 s trop tôt (aussitôt après un seek près de la fin). Seek : par le décodeur audio, la vidéo noire recalée sur la même position.",
+      "Premier chargement après démarrage : la source noire partait avant d'être reliée (« not-linked ») — le pipeline achevait le changement d'état asynchrone de la tête et faisait passer tous ses enfants en lecture. État verrouillé jusqu'au branchement.",
+      "Vérifié sur wav (48 kHz) et mp3 (44,1 kHz), deux démarrages à neuf : lecture dès le premier chargement (50 images/s, niveaux présents), seek à 6 s, fin à 10,0 s ; banc natif de non-régression identique."
+    ],
     "★ Clips Avid relus, en cours d'enregistrement comme clos, avec le son (0.29.0)": [
       "★ Un clip Avid OP-Atom du recorder (≥ 0.22, `growing=avid`) se charge par son fichier image `<clip>_v1.mxf` (seul listé ; ses pistes `_aN` sont masquées et ouvertes avec lui). Tête dédiée : bobigrowsrc en mode unités (image média ≥ 0.24) — l'image DNxHD par images entières de taille fixe, chaque piste audio par blocs de 20 ms — puis avdec_dnxhd. Pourquoi : pendant l'écriture, bmx laisse NULLE la longueur de l'essence (Media Composer déduit la durée de la taille du fichier) ; ni mxfdemux ni ffmpeg n'y trouvaient rien. Et un clip clos ne rendait que l'image par uridecodebin, l'audio étant dans d'autres fichiers.",
       "Mesuré le 2026-10-11 sur dl360-1, 1080p50 DNxHD HQ, 16 pistes mono : lecture en différé 50 images neuves/s, DIRECT à 3,4 s du direct, seek dans la partie écrite, fin exacte à la fermeture (30,30 / 30,32 s), aucun créneau manqué ; calage mesuré SUR LE BUS en sortie : bip − flash = +0,02 ms sur 8 cycles.",
