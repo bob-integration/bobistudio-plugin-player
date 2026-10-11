@@ -1,7 +1,25 @@
 {
-  "version": "0.38.0",
+  "version": "0.39.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Glisser = charger, playlists par identité, sortie OSD (0.39.0)": [
+      "★ GLISSER un média de la bibliothèque sur le player le CHARGE, calé sur sa première image (nouvel endpoint /drop, aussi pour « Charger » et le double-clic). Règle d'antenne : EN LECTURE rien n'est coupé — le média devient le SUIVANT (inséré après le clip courant en playlist ; hors playlist, « Suivant : … » avec Annuler, /queue), et prend l'antenne à la fin du clip par la tête armée, sans trou. Plusieurs médias sélectionnés et glissés (x-bobi-media-list / x-bobi-assets) : ajoutés à la playlist, le seul geste qui en crée une ; « + Playlist » est proposé sur une sélection (multi).",
+      "★ PLAYLISTS PAR IDENTITÉ : une entrée désigne le média (`asset`, identité de la base, lue par le player dans le sidecar .xml de son volume) ; `file` n'est plus qu'un indice. Au chargement, la copie présente sur le nœud fait foi : la playlist survit au déplacement d'un fichier et à l'import du projet sur un autre serveur. Ligne sans copie ici : « rapatriement… » (la console demande /api/media/fetch, copie vérifiée, une à la fois) ou « hors ligne » (clic : réessayer) ; l'enchaînement automatique la SAUTE, /plgoto répond 409 `missing`. Reprise douce : un chemin dont le fichier porte une identité la prend, un chemin inconnu reste un chemin. Playlists enregistrées en version 2 (identité + indice).",
+      "RETRAIT de la « copie ext » (copie par le player d'un fichier de partage dans « Copies réseau », /browse, préfixe ext:) : un fichier réseau s'importe dans la base (/api/media/import_share) puis se charge comme les autres.",
+      "★ SORTIE OSD (port `OSD`, dernier de wiring.produces, flux <hostname>_osd) : la vidéo du player, informations incrustées au même index de grain — nom/titre, écoulé, restant (orange ≤ 30 s, rouge ≤ 10 s, réglables), TC du clip s'il en porte un, barre de progression avec In/Out, position et reste de la playlist, suivant, état, niveaux des sorties routées, cadre d'état. Chaque élément activable, placé et dimensionné ; définition pleine, 1280×720 ou moitié ; compteurs à la seconde ou à l'image. DÉSACTIVÉE PAR DÉFAUT et désactivée = zéro ressource (ni fil, ni lecteur, ni écrivain, flux retiré du domaine) ; à chaud. Mode tranche (commit bande par bande). Macros : osd_enable, osd_element, osd_res, osd_recall ; seuils dans le param_tree ; état osd_enabled.",
+      "Coût du calque : redessiné seulement quand ce qu'il montre change ; aplats (cadre, barre, fonds) sans conversion par pixel ; compteurs composés de glyphes en cache ; tuiles réparties par bande.",
+      "Préréglages OSD : mécanisme générique du cœur (/api/plugins/player/presets, contenu {kind:'osd', reglages:{'/osd': …}}) — enregistrer, rappeler, appliquer à plusieurs players ; control.recall déclaré (endpoint /osd, value_key reglages)."
+    ],
+    "Mesures (2026-10-11, dl360-1, player-banc 1080p50 tranché, DNxHD en boucle)": [
+      "CPU du conteneur (cgroup, 20 s) : OSD désactivé 64 % d'un cœur — et flux OSD ABSENT du domaine ; pleine définition 88 % (+24 points, 4,4 ms par image) ; moitié 960×540 85 % (3,6 ms) ; 1280×720 108 % (9,3 ms : la réduction par plus proche voisin domine) ; pleine + compteurs à l'image + TC 99 % (6,5 ms). Sortie antenne à 50 images/s, 50 neuves/s, 0 à 1 créneau manqué dans tous les cas ; flux OSD à 50 grains/s, commit par tranches de 36 lignes. Désactivé de nouveau : flux retiré, 64 %.",
+      "Avant optimisation (même banc, même jour) : 9,2 ms par image en pleine définition (un essai de chaque tuile par bande, compteurs repassant par Pillow, barre convertie par pixel).",
+      "Glisser en lecture sur un clip de 11 s : « suivant » pris à la fin du clip par la tête armée, 50 neuves/s, 0 créneau manqué ; playlist par identité avec une entrée inconnue : ligne « missing », /plgoto 409, entrées présentes chargées."
+    ],
+    "Bugs connus (0.39.0)": [
+      "Le descripteur du port OSD annonce la définition PLEINE (dérivée des paramètres de déploiement) : en 1280×720 ou moitié, il ment — le flowDef du flux, lui, est juste.",
+      "Le rappel de préréglage OSD par macro / Ember+ (`osd_recall`) exige une branche « player » dans app/routes/__init__.py:recall_preset (la branche scope sait déjà rejouer {chemin: corps}) — non faite, fichier hors lot.",
+      "Le rapatriement d'une entrée sans copie ici n'est demandé que par une console OUVERTE (le conteneur n'a pas d'accès à l'orchestrateur)."
+    ],
     "★ Bibliothèque commune (0.38.0)": [
       "★ La bibliothèque du player devient le composant commun (static/js/media_library.js), le même que dans Images fixes et Recorder : base des médias, bins, recherche, serveurs réseau (servis par l'orchestrateur), fiche « Infos » et choix de vignette. Le player n'y ajoute que ses actions (Charger, + Playlist), l'onglet Récents et l'aperçu rapide d'une image pour le choix de vignette.",
       "Le champ « Adresse » (chemin ou URL libre) passe dans la vue Média."

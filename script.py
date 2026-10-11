@@ -256,25 +256,42 @@ if SLICE_MODE:
         ("tranchée par %d lignes (%d tranches)" % (V_SLICE_H, HEIGHT // V_SLICE_H)) if V_SLICE_H
         else "(%s) → image entière"
         % ("entrelacé" if INTERLACED else "hauteur %d sans diviseur" % HEIGHT)), "info")
+ASSET_PREFIX = "asset:"
+
+
 def _pl_item(x):
-    """Normalise une entrée de playlist en objet enrichi. Accepte un chemin (str, rétrocompat)
-    ou un dict {{file, in, out, loop, pause}}."""
+    """Normalise une entrée de playlist en objet enrichi. Accepte un chemin (str, rétrocompat),
+    « asset:<id> », ou un dict {{file, asset, title, in, out, loop, pause}}.
+
+    IDENTITÉ (0.39.0) : une entrée désigne le MÉDIA (`asset`, son identité dans la base des
+    médias, la même que dans le sidecar .xml du fichier), et `file` n'est plus qu'un INDICE — le
+    dernier chemin où on l'a vu sur ce nœud. Au chargement, c'est l'identité qui fait foi (cf.
+    _entry_path) : la playlist survit au déplacement d'un fichier et à l'import du projet sur un
+    autre serveur. Une entrée sans identité (fichier hors base, URL) reste un chemin."""
     def _num(v):
         if v in (None, ""): return None
         try: return max(0.0, float(v))
         except Exception: return None
-    if isinstance(x, dict):
-        return {{"file": str(x.get("file") or "").strip(),
-                 "in": _num(x.get("in")), "out": _num(x.get("out")),
-                 "loop": _as_bool(x.get("loop")),
-                 "pause": _as_bool(x.get("pause"))}}
-    return {{"file": str(x or "").strip(), "in": None, "out": None,
-             "loop": False, "pause": False}}
+    d = x if isinstance(x, dict) else {{"file": x}}
+    f = str(d.get("file") or "").strip()
+    aid = str(d.get("asset") or "").strip()
+    if f.startswith(ASSET_PREFIX):
+        aid, f = aid or f[len(ASSET_PREFIX):].strip(), ""
+    return {{"file": f, "asset": aid or None,
+             "title": (str(d.get("title")).strip()[:200] or None) if d.get("title") else None,
+             "in": _num(d.get("in")), "out": _num(d.get("out")),
+             "loop": _as_bool(d.get("loop")),
+             "pause": _as_bool(d.get("pause"))}}
 
 # ─── runtime state ───────────────────────────────────────────────────────────
 state_lock = threading.Lock()
 state = {{
     "file":       CONFIG.get("file") or "",
+    "asset":      None,       # identité du média chargé (base des médias), None = hors base
+    "title":      None,       # titre de sa fiche (fourni par la console), sinon le nom du fichier
+    # Média glissé PENDANT la lecture hors playlist : il passe à l'antenne à la fin du clip
+    # courant (le « suivant »), au lieu de couper l'antenne. Cf. /drop.
+    "queued":     None,
     "loop":       _as_bool(CONFIG.get("loop"), default=True),    # clip loop
     "paused":     False,
     "seek":       0.0,        # start offset (seconds) for the next (re)spawn
@@ -547,11 +564,10 @@ def _save_playlist(name):
     try:
         os.makedirs(PLAYLIST_DIR, exist_ok=True)
         with state_lock:
-            items = [{{"file": it["file"], "in": it.get("in"), "out": it.get("out"),
-                      "loop": bool(it.get("loop")), "pause": bool(it.get("pause"))}}
-                     for it in state["playlist"]]
+            items = [_pl_export(it) for it in state["playlist"]]
+        # version 2 : les entrées portent l'identité du média (`asset`) ; `file` n'est qu'un indice.
         with open(os.path.join(PLAYLIST_DIR, fn), "w", encoding="utf-8") as f:
-            json.dump({{"name": fn[:-5], "version": 1, "items": items}}, f, ensure_ascii=False, indent=1)
+            json.dump({{"name": fn[:-5], "version": 2, "items": items}}, f, ensure_ascii=False, indent=1)
         return fn[:-5], None
     except Exception as e:
         return None, str(e)
@@ -568,8 +584,8 @@ def _load_playlist(name):
         with open(full, encoding="utf-8") as f:
             data = json.load(f)
         raw = data.get("items") if isinstance(data, dict) else data
-        items = [_pl_item(x) for x in (raw or [])]
-        items = [it for it in items if it["file"]]
+        items = _adopt_identity([_pl_item(x) for x in (raw or [])])
+        items = [it for it in items if it["file"] or it["asset"]]
         with state_lock:
             state["playlist"] = items
             state["pl_index"] = -1
@@ -580,118 +596,138 @@ def _load_playlist(name):
         return None, str(e)
 
 
-# ─── SERVEUR RÉSEAU : partages montés sous /mnt/ext (service storage) ───────────────────────────
-# Décision du 2026-10-10 : on NAVIGUE dans un partage, on n'y LIT jamais. Charger un fichier
-# réseau = le COPIER d'abord sur le volume média du nœud (« Copies réseau/<partage>/<chemin> »),
-# puis lire la copie — une lecture directe sur SMB tiendrait la cadence d'antenne à la merci du
-# réseau et du serveur. Une copie déjà faite et identique (taille, date) est réutilisée. Une seule
-# copie à la fois ; sa progression est publiée dans /state (`ext_copy`). Chemin réseau côté API :
-# « ext:<partage>/<chemin> ».
-EXT_ROOT = "/mnt/ext"
-EXT_PREFIX = "ext:"
-EXT_COPY_DIR = os.path.join(MEDIA_ROOT, "Copies réseau")
-_EXT_MARGIN = 2 << 30                  # espace laissé libre sur le volume média après une copie
-_ext_lock = threading.Lock()
-_ext = {{"state": "", "src": "", "dst": "", "done": 0, "total": 0, "error": "", "t0": 0.0}}
+# ─── IDENTITÉ DES MÉDIAS : identité → copie sur CE nœud (0.39.0) ─────────────────────────────
+# Chaque fichier de la base porte son identité dans son sidecar (<fichier>.xml, `<media id="…">`,
+# posé par l'analyse du nœud — cf. script_templates/media_scan.py). Le player la lit LUI-MÊME sur
+# son volume : aucun appel à l'orchestrateur (il n'en a pas les droits), et une playlist par
+# identité tient hors ligne, après un déplacement de fichier ou l'import du projet ailleurs.
+# Index identité → chemin : construit en parcourant le volume, HORS des requêtes HTTP (le serveur
+# de contrôle n'a qu'un fil) — par _asset_watch, qui ne repasse que si une entrée manque ou si un
+# chemin connu a disparu. Une copie absente se RAPATRIE par la console (/api/media/fetch, copie
+# vérifiée) : le conteneur n'a pas d'accès à l'orchestrateur.
+#
+# Le repli « copie ext » (copie par le player d'un fichier de partage réseau, avant 0.39.0) est
+# RETIRÉ : un fichier réseau s'importe dans la base (/api/media/import_share), puis se charge
+# comme n'importe quel média.
+_SIDE_ID_RE = re.compile(r'<media\b[^>]*?\bid="([^"]+)"')
+_ASSET_RESCAN_S = 5.0
+_asset_lock = threading.Lock()
+_asset_idx = {{"map": {{}}, "t": 0.0, "dirty": True}}
 
 
-def _ext_abs(rel):
-    """Chemin absolu sous EXT_ROOT, ou None s'il en sort (`..`, lien…)."""
-    rel = (rel or "").strip().lstrip("/")
-    full = os.path.realpath(os.path.join(EXT_ROOT, rel))
-    root = os.path.realpath(EXT_ROOT)
-    return full if (full == root or full.startswith(root + os.sep)) else None
-
-
-def _ext_browse(rel):
-    """Un niveau d'un partage : dossiers et fichiers médias (pas de parcours récursif — un
-    partage compte des milliers de fichiers, et chaque niveau traverse le réseau)."""
-    full = _ext_abs(rel)
-    if full is None or not os.path.isdir(full):
-        return None
-    dirs, files = [], []
+def _sidecar_id(full):
+    """Identité écrite dans le sidecar d'un fichier média, ou None."""
     try:
-        for e in sorted(os.scandir(full), key=lambda x: x.name.lower()):
-            if e.name.startswith("."):
-                continue
-            try:
-                if e.is_dir():
-                    dirs.append(e.name)
-                elif e.name.lower().endswith(MEDIA_EXTS):
-                    files.append({{"name": e.name, "size": e.stat().st_size}})
-            except OSError:
-                continue
-    except OSError as ex:
-        return {{"error": str(ex), "dirs": [], "files": []}}
-    return {{"dirs": dirs, "files": files}}
-
-
-def _ext_fetch(rel, on_done):
-    """Copie locale du fichier réseau `rel`, puis on_done(<chemin relatif à MEDIA_ROOT>). Renvoie
-    (True, "") si la copie démarre (ou est déjà faite), (False, raison) sinon."""
-    src = _ext_abs(rel)
-    if src is None or not os.path.isfile(src):
-        return False, "fichier réseau introuvable : %s" % rel
-    rel_clean = os.path.relpath(src, os.path.realpath(EXT_ROOT))
-    dst = os.path.join(EXT_COPY_DIR, rel_clean)
-    local_rel = os.path.relpath(dst, MEDIA_ROOT)
-    try:
-        st = os.stat(src)
-    except OSError as e:
-        return False, "lecture impossible : %s" % e
-    try:
-        d = os.stat(dst)
-        if d.st_size == st.st_size and d.st_mtime >= st.st_mtime - 1:
-            log("copie réseau déjà présente : %s" % local_rel, "info")
-            on_done(local_rel)
-            return True, ""
+        with open(full + ".xml", "r", encoding="utf-8", errors="replace") as f:
+            m = _SIDE_ID_RE.search(f.read(1 << 16))
+        return m.group(1) if m else None
     except OSError:
-        pass
-    with _ext_lock:
-        if _ext["state"] == "copie":
-            if _ext["src"] == rel_clean:
-                return True, ""                      # déjà en cours : rien à relancer
-            return False, "une copie réseau est déjà en cours (%s)" % _ext["src"]
-        try:
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            vfs = os.statvfs(os.path.dirname(dst))
-            free = vfs.f_bavail * vfs.f_frsize
-        except OSError as e:
-            return False, "volume média inaccessible : %s" % e
-        if free < st.st_size + _EXT_MARGIN:
-            return False, "place insuffisante sur le volume média : %.1f Go libres pour %.1f Go à copier" % (
-                free / 1e9, st.st_size / 1e9)
-        _ext.update(state="copie", src=rel_clean, dst=local_rel, done=0, total=st.st_size, error="", t0=time.time())
+        return None
 
-    def _run():
-        part = dst + ".part"
-        try:
-            with open(src, "rb") as fi, open(part, "wb") as fo:
-                while True:
-                    b = fi.read(8 << 20)
-                    if not b:
-                        break
-                    fo.write(b)
-                    with _ext_lock:
-                        _ext["done"] += len(b)
-            os.utime(part, (st.st_atime, st.st_mtime))
-            os.replace(part, dst)
-            dt = time.time() - _ext["t0"]
-            log("copie réseau faite : %s (%.1f Go en %.0f s, %.0f Mo/s)" % (
-                local_rel, st.st_size / 1e9, dt, st.st_size / 1e6 / max(dt, 0.001)), "info")
-            with _ext_lock:
-                _ext["state"] = "faite"
-            on_done(local_rel)
-        except Exception as e:                       # noqa: BLE001
-            log("copie réseau ÉCHOUÉE : %s — %s" % (rel_clean, e), "error")
-            with _ext_lock:
-                _ext.update(state="erreur", error=str(e))
+
+def _asset_scan():
+    """{{identité: chemin relatif}} des médias du volume qui en portent une."""
+    out = {{}}
+    for root, dirs, files in os.walk(MEDIA_ROOT):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        names = set(files)
+        for fn in sorted(files):
+            if not fn.endswith(".xml"):
+                continue
+            media = fn[:-4]
+            if media not in names or not media.lower().endswith(MEDIA_EXTS):
+                continue
+            aid = _sidecar_id(os.path.join(root, media))
+            if aid and aid not in out:
+                out[aid] = os.path.relpath(os.path.join(root, media), MEDIA_ROOT)
+    return out
+
+
+def _asset_refresh():
+    m = _asset_scan()
+    with _asset_lock:
+        _asset_idx.update(map=m, t=time.time(), dirty=False)
+    return m
+
+
+def _asset_find(aid):
+    """Chemin (relatif au volume) de la copie de `aid` présente ici, ou None. Ne parcourt JAMAIS
+    le volume (appelé depuis les requêtes) : un chemin connu qui a disparu marque l'index à
+    refaire, et _asset_watch le refait dans la seconde."""
+    if not aid:
+        return None
+    with _asset_lock:
+        rel = _asset_idx["map"].get(aid)
+    if rel is None:
+        return None
+    # Un stat seulement (appelé à chaque /state, pour chaque entrée) : un AUTRE média posé au même
+    # chemin est rattrapé par la réindexation périodique, pas ici.
+    if os.path.isfile(os.path.join(MEDIA_ROOT, rel)):
+        return rel
+    with _asset_lock:
+        _asset_idx["dirty"] = True
+    return None
+
+
+def _entry_path(it):
+    """Chemin à charger pour une entrée de playlist : la copie de son média s'il en a une identité
+    (l'indice `file` est mis à jour au passage), sinon son chemin. "" = média absent de ce nœud."""
+    aid = it.get("asset")
+    if not aid:
+        return it.get("file") or ""
+    rel = _asset_find(aid)
+    if rel:
+        it["file"] = rel
+        return rel
+    return ""
+
+
+def _entry_avail(it):
+    """« here » (lisible ici) | « missing » (pas de copie sur ce nœud : à rapatrier)."""
+    f = it.get("file") or ""
+    if not it.get("asset") and (f.startswith(("http://", "https://")) or not f):
+        return "here"
+    p = _entry_path(it)
+    return "here" if p and os.path.exists(_resolve_path(p)) else "missing"
+
+
+def _adopt_identity(items):
+    """Reprise douce des playlists par CHEMIN : un fichier dont le sidecar porte une identité
+    devient cette identité (le chemin reste en indice) ; un chemin inconnu reste un chemin."""
+    for it in items:
+        f = it.get("file") or ""
+        if it.get("asset") or not f or f.startswith(("http://", "https://")):
+            continue
+        aid = _sidecar_id(_resolve_path(f))
+        if aid:
+            it["asset"] = aid
+    return items
+
+
+def _pl_export(it):
+    """Entrée telle qu'on l'enregistre (fichier .json, déploiement)."""
+    return {{"asset": it.get("asset"), "file": it.get("file") or "", "title": it.get("title"),
+             "in": it.get("in"), "out": it.get("out"),
+             "loop": bool(it.get("loop")), "pause": bool(it.get("pause"))}}
+
+
+def _asset_watch():
+    """Index identité → chemin tenu à jour : au démarrage, puis seulement quand il le faut (chemin
+    connu disparu, ou une entrée de la playlist / le suivant sans copie ici, toutes les 5 s)."""
+    while True:
+        with _asset_lock:
+            dirty, age = _asset_idx["dirty"], time.time() - _asset_idx["t"]
+        want = False
+        if not dirty and age >= _ASSET_RESCAN_S:
+            with state_lock:
+                ents = list(state["playlist"]) + ([state["queued"]] if state.get("queued") else [])
+            want = any(e.get("asset") and _asset_find(e["asset"]) is None for e in ents)
+        if dirty or want:
             try:
-                os.remove(part)
-            except OSError:
-                pass
-    threading.Thread(target=_run, daemon=True, name="copie-reseau").start()
-    return True, ""
+                _asset_refresh()
+            except Exception as e:                                   # noqa: BLE001
+                log("index des médias : %s" % e, "warning")
+        time.sleep(1.0)
 
 
 def _resolve_path(f):
@@ -1019,7 +1055,7 @@ def _probe_playlist_durations():
     """Probe (en tâche de fond) la durée de chaque clip de la playlist → _dur_cache.
     Appelé quand la playlist change ; /state lit ensuite le cache sans bloquer."""
     with state_lock:
-        paths = [_resolve_path(it["file"]) for it in state["playlist"] if it.get("file")]
+        paths = [_resolve_path(p) for p in (_entry_path(it) for it in state["playlist"]) if p]
     for p in paths:
         with _dur_lock:
             known = p in _dur_cache
@@ -1063,6 +1099,40 @@ def restart():
     return _native_restart()
 
 
+def _pl_next_playable(pl, idx, loop):
+    """(index, chemin) de l'entrée qui suit `idx` — en SAUTANT celles dont le média n'a pas de
+    copie sur ce nœud (un trou d'antenne vaut moins que le clip suivant) ; (None, "") en fin de
+    playlist. Sous state_lock. Commune à _handle_eof et _predict_next, qui doivent rester miroirs."""
+    n = len(pl)
+    for k in range(1, n + 1):
+        j = idx + k
+        if j >= n:
+            if not loop:
+                return None, ""
+            j %= n
+        p = _entry_path(pl[j])
+        if p:
+            return j, p
+    return None, ""
+
+
+def _entry_updates(it, path, idx):
+    """Champs d'état qui mettent l'entrée `it` (chemin résolu `path`) à l'antenne."""
+    return {{"pl_index": idx, "file": path, "asset": it.get("asset"), "title": it.get("title"),
+             "in_point": it.get("in"), "out_point": it.get("out"),
+             "seek": it.get("in") or 0.0, "paused": False}}
+
+
+def _queued_locked():
+    """(entrée, chemin) du SUIVANT glissé hors playlist, ou (None, "") — sous state_lock. Un suivant
+    dont la copie a disparu est abandonné (et dit), plutôt que de couper l'antenne sur un trou."""
+    q = state.get("queued") if state["pl_index"] < 0 else None
+    if not q:
+        return None, ""
+    qp = _entry_path(q)
+    return (q, qp) if qp else (None, "")
+
+
 def _handle_eof(gen):
     """Décide l'action de fin de média (appelé une seule fois par génération depuis le feeder)."""
     action = None
@@ -1072,26 +1142,30 @@ def _handle_eof(gen):
         state["_eof_gen"] = gen
         pl = state["playlist"]; idx = state["pl_index"]
         cur_item = pl[idx] if (0 <= idx < len(pl)) else None
+        q, qp = _queued_locked()
+        if state.get("queued") and q is None and idx < 0:
+            log("suivant abandonné : %s n'a plus de copie sur ce nœud" % (
+                state["queued"].get("title") or state["queued"].get("asset") or state["queued"].get("file")), "warning")
+            state["queued"] = None
         if cur_item and cur_item.get("loop"):
             # loop par clip : reboucle ce clip (sur son point In) au lieu d'enchaîner.
             state["seek"] = cur_item.get("in") or 0.0
             state["paused"] = False
             action = "rewind"
+        elif q is not None:
+            # Média glissé pendant la lecture : il prend l'antenne à la fin du clip courant.
+            state.update(_entry_updates(q, qp, -1)); state["queued"] = None
+            action = "restart"
         elif idx >= 0 and state["pl_auto"] and pl and cur_item and cur_item.get("pause"):
             # Pause fin de clip : freeze sur la dernière image sans avancer
             state["paused"] = True
             action = "freeze"
         elif idx >= 0 and state["pl_auto"] and pl:
-            nxt = idx + 1
-            if nxt >= len(pl):
-                nxt = 0 if state["pl_loop"] else None
+            nxt, nf = _pl_next_playable(pl, idx, state["pl_loop"])
+            if nxt is not None and nxt != (idx + 1) % len(pl):
+                log("playlist : entrée(s) sans copie sur ce nœud sautée(s) avant la n° %d" % (nxt + 1), "warning")
             if nxt is not None:
-                it = pl[nxt]
-                state["pl_index"] = nxt
-                state["file"] = it["file"]
-                state["in_point"] = it.get("in"); state["out_point"] = it.get("out")
-                state["seek"] = it.get("in") or 0.0
-                state["paused"] = False
+                state.update(_entry_updates(pl[nxt], nf, nxt))
                 action = "restart"
             else:
                 action = state["end_action"]
@@ -1571,7 +1645,7 @@ def _antenna_after_locked(idx):
     rem = 0.0
     for j in range(idx + 1, len(pl)):
         it = pl[j]
-        d = _dur_cached(_resolve_path(it["file"]))
+        d = _dur_cached(_resolve_path(_entry_path(it)))
         rem += max(0.0, (it.get("out") or d) - (it.get("in") or 0.0))
         if target == "next_pause" and it.get("pause"):
             break
@@ -1656,18 +1730,17 @@ def _predict_next():
         ip, op = state["in_point"], state["out_point"]
         same = lambda: (state["file"], ip, op, idx, {{"seek": ip or 0.0, "paused": False}})
         if cur and cur.get("loop"):
-            return (cur["file"], cur.get("in"), cur.get("out"), idx, {{"seek": cur.get("in") or 0.0, "paused": False}})
+            return (state["file"], cur.get("in"), cur.get("out"), idx, {{"seek": cur.get("in") or 0.0, "paused": False}})
+        q, qp = _queued_locked()
+        if q is not None:
+            return (qp, q.get("in"), q.get("out"), -1, dict(_entry_updates(q, qp, -1), queued=None))
         if idx >= 0 and state["pl_auto"] and pl and cur and cur.get("pause"):
             return None
         if idx >= 0 and state["pl_auto"] and pl:
-            nxt = idx + 1
-            if nxt >= len(pl):
-                nxt = 0 if state["pl_loop"] else None
+            nxt, nf = _pl_next_playable(pl, idx, state["pl_loop"])
             if nxt is not None:
                 it = pl[nxt]
-                return (it["file"], it.get("in"), it.get("out"), nxt,
-                        {{"pl_index": nxt, "file": it["file"], "in_point": it.get("in"),
-                         "out_point": it.get("out"), "seek": it.get("in") or 0.0, "paused": False}})
+                return (nf, it.get("in"), it.get("out"), nxt, _entry_updates(it, nf, nxt))
             return same() if state["end_action"] == "loop" else None
         if ip is not None and op is not None and state["range_loop"]:
             return same()
@@ -1680,8 +1753,10 @@ def _predict_sig():
     """Empreinte de ce dont dépend la prédiction : si elle change, la tête armée est périmée."""
     with state_lock:
         pl = state["playlist"]
-        return (state["file"], state["pl_index"], tuple((i.get("file"), i.get("in"), i.get("out"),
+        q = state.get("queued") or {{}}
+        return (state["file"], state["pl_index"], tuple((i.get("file"), i.get("asset"), i.get("in"), i.get("out"),
                 i.get("loop"), i.get("pause")) for i in pl), state["pl_auto"], state["pl_loop"],
+                (q.get("asset"), q.get("file"), q.get("in"), q.get("out")),
                 state["loop"], state["range_loop"], state["in_point"], state["out_point"],
                 state["end_action"], float(state["speed"]))
 
@@ -1987,6 +2062,730 @@ def _poster(f):
     return _poster_make(full, m.get("t") if m.get("custom") else None, custom=bool(m.get("custom")))
 
 
+# ─── GLISSER-DÉPOSER (0.39.0) : règle d'antenne ────────────────────────────────────────────────
+def _drop(item, f):
+    """Un média glissé sur le player. EN LECTURE, on ne coupe JAMAIS l'antenne : le média devient
+    le SUIVANT — inséré après l'entrée courante en playlist, `queued` hors playlist (il passe à la
+    fin du clip, cf. _handle_eof / _predict_next). À l'arrêt, en pause ou au cue : il est chargé
+    directement, calé sur sa première image. Renvoie (« next » | « loaded », index inséré ou -1).
+    Plusieurs médias glissés d'un coup vont à la playlist : c'est la console qui en décide."""
+    with metrics_lock:
+        playing = bool(metrics.get("playing")) and not metrics.get("eof")
+    with state_lock:
+        on_air = playing and not state["paused"] and not state.get("cue")
+        if on_air:
+            it = dict(item, file=f)
+            if state["pl_index"] >= 0:
+                j = state["pl_index"] + 1
+                state["playlist"].insert(j, it)
+                log("glissé en lecture : %s inséré après l'entrée courante (n° %d)" % (os.path.basename(f), j + 1), "info")
+                return "next", j
+            state["queued"] = it
+            log("glissé en lecture : %s sera le suivant" % os.path.basename(f), "info")
+            return "next", -1
+        state.update(file=f, asset=item.get("asset"), title=item.get("title"), seek=0.0, paused=False,
+                     cue=True, pl_index=-1, in_point=None, out_point=None)
+    _recent_add(f)
+    restart()
+    return "loaded", -1
+
+
+# ─── SORTIE OSD (0.39.0) : la vidéo du player, informations INCRUSTÉES à l'image près ──────────
+# Un flux vidéo SUPPLÉMENTAIRE (<hostname>_osd, dernier port de `wiring.produces`) : chaque grain
+# de la sortie antenne, relu dans le même processus au même index, recopié (pleine définition ou
+# réduite) et couvert du calque d'informations — nom, temps écoulé / restant (couleurs d'alerte),
+# TC du clip, barre de progression avec In/Out, position et reste de la playlist, suivant, état,
+# niveaux des sorties routées, cadre d'état. L'index du grain OSD est celui du grain antenne
+# (propagation) : l'incrustation ne dérive pas de l'image qu'elle décrit.
+#
+# ⚠ DÉSACTIVÉ PAR DÉFAUT, et désactivé = ZÉRO ressource : ni fil, ni lecteur, ni écrivain, et le
+# flux est RETIRÉ du domaine (pas laissé figé). Activation / désactivation à chaud (/osd).
+#
+# Coût : le calque n'est REDESSINÉ que quand ce qu'il montre change (compteurs à la seconde →
+# ≈ 1 rendu de texte par seconde ; à l'image avec `frames` ou le TC), et n'est POSÉ que sur les
+# zones de ses éléments (mélange entier, alpha 0..256). Le reste du grain est une copie.
+# Sortie en MODE TRANCHE quand le mode tranche est actif (règle des nouveaux flux) : bande par
+# bande, commit progressif ; l'entrée (l'antenne) est publiée d'un bloc par l'élément natif.
+OSD_SHM = HOSTNAME + "_osd"
+OSD_ELEMENTS = ("border", "state", "title", "elapsed", "remaining", "tc", "progress",
+                "pl_pos", "next", "pl_remaining", "levels")
+# x, y : coin haut-gauche en fraction de l'image ; s : hauteur (fraction de la hauteur) ; w : largeur
+# (barre de progression). Positions par défaut : informations de clip en bas, playlist en haut.
+OSD_DEFAULT = {{
+    "enabled": False, "res": "full", "warn_s": 30.0, "alert_s": 10.0, "frames": False, "lang": "fr",
+    "elements": {{
+        "border":       {{"on": True,  "x": 0.0,  "y": 0.0,  "s": 0.008}},
+        "state":        {{"on": True,  "x": 0.02, "y": 0.03, "s": 0.045}},
+        "pl_pos":       {{"on": True,  "x": 0.80, "y": 0.03, "s": 0.045}},
+        "next":         {{"on": True,  "x": 0.02, "y": 0.10, "s": 0.035}},
+        "pl_remaining": {{"on": True,  "x": 0.80, "y": 0.10, "s": 0.035}},
+        "levels":       {{"on": True,  "x": 0.94, "y": 0.22, "s": 0.40}},
+        "title":        {{"on": True,  "x": 0.02, "y": 0.77, "s": 0.05}},
+        "elapsed":      {{"on": True,  "x": 0.02, "y": 0.85, "s": 0.05}},
+        "tc":           {{"on": False, "x": 0.38, "y": 0.85, "s": 0.05}},
+        "remaining":    {{"on": True,  "x": 0.72, "y": 0.84, "s": 0.065}},
+        "progress":     {{"on": True,  "x": 0.02, "y": 0.94, "s": 0.025, "w": 0.96}},
+    }}}}
+# Libellés INCRUSTÉS (dans l'image, pas dans l'interface) : le conteneur n'a pas le catalogue i18n
+# du cœur — la console pose `lang` d'après la langue de l'exploitant.
+_OSD_TXT = {{
+    "fr": {{"play": "LECTURE", "pause": "PAUSE", "cue": "CUE", "loop": "BOUCLE", "end": "FIN",
+           "stop": "ARRÊT", "next": "Suivant : ", "pl": "Playlist "}},
+    "en": {{"play": "PLAY", "pause": "PAUSE", "cue": "CUE", "loop": "LOOP", "end": "END",
+           "stop": "STOP", "next": "Next: ", "pl": "Playlist "}}}}
+_OSD_COL = {{"play": (40, 200, 90), "pause": (255, 170, 0), "cue": (70, 150, 255), "loop": (0, 200, 220),
+            "end": (230, 40, 40), "stop": (140, 140, 140)}}
+OSD_FILE = os.path.join(MEDIA_ROOT, ".player", "%s-osd.json" % HOSTNAME)
+
+
+def _osd_clean(cur, body):
+    """Fusionne `body` (partiel) dans la config OSD `cur` → nouvelle config, bornée. Formes courtes
+    pour les macros : {{element, on}} / {{element, x, y, s}}."""
+    o = json.loads(json.dumps(cur))
+    if "enabled" in body:
+        o["enabled"] = _as_bool(body.get("enabled"))
+    if "res" in body:
+        r = str(body.get("res") or "full").strip().lower()
+        o["res"] = r if (r in ("full", "half") or re.match(r"^\d{{2,4}}x\d{{2,4}}$", r)) else "full"
+    for k, lo, hi in (("warn_s", 0.0, 3600.0), ("alert_s", 0.0, 3600.0)):
+        if k in body:
+            try:
+                o[k] = max(lo, min(hi, float(body[k])))
+            except (TypeError, ValueError):
+                pass
+    if "frames" in body:
+        o["frames"] = _as_bool(body.get("frames"))
+    if body.get("lang") in _OSD_TXT:
+        o["lang"] = body["lang"]
+    els = dict(body.get("elements") or {{}})
+    if body.get("element") in OSD_ELEMENTS:
+        els[body["element"]] = {{k: body[k] for k in ("on", "x", "y", "s", "w") if k in body}}
+    for key, e in els.items():
+        if key not in OSD_ELEMENTS or not isinstance(e, dict):
+            continue
+        d = o["elements"].setdefault(key, dict(OSD_DEFAULT["elements"][key]))
+        if "on" in e:
+            d["on"] = _as_bool(e.get("on"))
+        for f, lo, hi in (("x", 0.0, 1.0), ("y", 0.0, 1.0), ("s", 0.002, 0.9), ("w", 0.02, 1.0)):
+            if f in e:
+                try:
+                    d[f] = round(max(lo, min(hi, float(e[f]))), 4)
+                except (TypeError, ValueError):
+                    pass
+    return o
+
+
+def _osd_load():
+    """Défauts ← config de déploiement (`osd`) ← réglages enregistrés sur le volume (dernier état
+    choisi par l'exploitant : il survit au redéploiement, comme les récents)."""
+    o = _osd_clean(OSD_DEFAULT, CONFIG.get("osd") or {{}})
+    try:
+        with open(OSD_FILE, "r", encoding="utf-8") as f:
+            o = _osd_clean(o, json.load(f))
+    except (OSError, ValueError):
+        pass
+    return o
+
+
+def _osd_save(o):
+    try:
+        os.makedirs(os.path.dirname(OSD_FILE), exist_ok=True)
+        with open(OSD_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(o, f)
+        os.replace(OSD_FILE + ".tmp", OSD_FILE)
+    except OSError as e:
+        log("réglages OSD non enregistrés : %s" % e, "warning")
+
+
+def _osd_dims(o):
+    """(largeur, hauteur) de la sortie OSD : pleine, moitié, ou « LxH » (≤ la sortie, paire)."""
+    r = o.get("res") or "full"
+    if r == "half":
+        w, h = WIDTH // 2, HEIGHT // 2
+    elif "x" in r:
+        w, h = (int(v) for v in r.split("x"))
+        w, h = min(w, WIDTH), min(h, HEIGHT)
+    else:
+        w, h = WIDTH, HEIGHT
+    q = 4 if INTERLACED else 2                    # chroma entière, champs de hauteur paire
+    return max(2, w - w % 2), max(q, h - h % q)
+
+
+# ── Rendu d'un élément : RGBA (Pillow) → plans Y/Cb/Cr prémultipliés + alpha, en BT.709 limité ──
+_osd_fonts = {{}}
+
+
+def _osd_font(px):
+    from PIL import ImageFont
+    f = _osd_fonts.get(px)
+    if f is None:
+        try:
+            f = ImageFont.load_default(size=px)        # Pillow ≥ 10.1 : police vectorielle embarquée
+        except TypeError:
+            f = ImageFont.load_default()
+        _osd_fonts[px] = f
+    return f
+
+
+def _osd_wt():
+    """Entier de calcul du mélange : (v·(256−a) + pré) tient en 16 bits pour un plan 8 bits."""
+    import numpy as np
+    return np.uint16 if BIT_DEPTH <= 8 else np.uint32
+
+
+def _osd_tile(rgba, x, y):
+    """Tuile prête à poser au coin (x, y) : 256−alpha (`ia`) et plans prémultipliés (`ya`, `ua`,
+    `va`, chroma sous-échantillonnée), x pair (chroma entière) — y pair aussi en 4:2:0 et en
+    entrelacé."""
+    import numpy as np
+    if not rgba[..., 3].any():
+        return None
+    h, w = rgba.shape[:2]
+    x -= x % 2
+    y -= y % (2 if (_CH == 2 or INTERLACED) else 1)
+    if w % 2:
+        rgba = np.concatenate([rgba, np.zeros((h, 1, 4), rgba.dtype)], axis=1); w += 1
+    if h % 2 and (_CH == 2 or INTERLACED):
+        rgba = np.concatenate([rgba, np.zeros((1, w, 4), rgba.dtype)], axis=0); h += 1
+    rgb = rgba[..., :3].astype(np.float32) / 255.0
+    a = (rgba[..., 3].astype(np.uint32) * 256 + 127) // 255
+    Y = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
+    sc = float(1 << (BIT_DEPTH - 8))
+    Yq = np.rint((16.0 + 219.0 * Y) * sc).astype(np.uint32)
+    Cb = np.rint((128.0 + 224.0 * (rgb[..., 2] - Y) / 1.8556) * sc).astype(np.uint32)
+    Cr = np.rint((128.0 + 224.0 * (rgb[..., 0] - Y) / 1.5748) * sc).astype(np.uint32)
+    hx, vy = (1 if CHROMA == "444" else 2), _CH
+
+    def _sub(p):
+        if hx == 1 and vy == 1:
+            return p.astype(np.float32)
+        return p.reshape(p.shape[0] // vy, vy, p.shape[1] // hx, hx).mean(axis=(1, 3))
+    WT = _osd_wt()
+    ac = np.rint(_sub(a)).astype(np.uint32)
+    return {{"x": x, "y": y, "h": h, "w": w, "hc": h // vy, "wc": w // hx,
+            "ia": (256 - a).astype(WT), "ya": (Yq * a).astype(WT), "iac": (256 - ac).astype(WT),
+            "ua": np.rint(_sub(Cb * a)).astype(WT), "va": np.rint(_sub(Cr * a)).astype(WT)}}
+
+
+def _osd_text_tile(text, px, color, x, y, bg=170):
+    from PIL import Image, ImageDraw
+    import numpy as np
+    f = _osd_font(px)
+    l, t, r, b = f.getbbox(text)
+    pad = max(2, px // 6)
+    im = Image.new("RGBA", (max(1, r - l) + 2 * pad, max(1, b - t) + 2 * pad), (0, 0, 0, bg))
+    ImageDraw.Draw(im).text((pad - l, pad - t), text, font=f, fill=tuple(color) + (255,))
+    return _osd_tile(np.asarray(im), x, y)
+
+
+def _osd_yuv(color):
+    """Couleur RGB 8 bits → (Y, Cb, Cr) BT.709 limité, à la profondeur de sortie."""
+    r, g_, b = (c / 255.0 for c in color)
+    y = 0.2126 * r + 0.7152 * g_ + 0.0722 * b
+    sc = float(1 << (BIT_DEPTH - 8))
+    return (int(round((16 + 219 * y) * sc)), int(round((128 + 224 * (b - y) / 1.8556) * sc)),
+            int(round((128 + 224 * (r - y) / 1.5748) * sc)))
+
+
+def _osd_box_tile(w, h, color, x, y, alpha=255):
+    """Aplat de couleur unie : des SCALAIRES (`uni`), ni tableau ni conversion par pixel — rien à
+    refaire quand il bouge (barre de progression, cadre, fonds de texte), et un mélange plus court."""
+    x -= x % 2
+    q = 2 if (_CH == 2 or INTERLACED) else 1
+    y -= y % q
+    w, h = max(2, w + w % 2), max(q, h + (-h) % q)
+    a = (alpha * 256 + 127) // 255
+    Y, Cb, Cr = _osd_yuv(color)
+    return {{"uni": True, "x": x, "y": y, "h": h, "w": w, "hc": h // _CH, "wc": w // (1 if CHROMA == "444" else 2),
+            "ia": 256 - a, "ya": Y * a, "iac": 256 - a, "ua": Cb * a, "va": Cr * a}}
+
+
+# Compteurs (écoulé, restant, TC, reste de playlist) : composés de GLYPHES mis en cache, chacun
+# rendu et converti une seule fois — un compteur qui change à chaque image ne repasse plus par
+# Pillow ni par la conversion de couleur (mesuré 2026-10-11 : ≈ 2,5 ms par redessin avant).
+_osd_glyph_cache = {{}}
+
+
+def _osd_cell(px):
+    f = _osd_font(px)
+    w = max(f.getlength(c) for c in "0123456789:+-")
+    l, t, r, b = f.getbbox("0123456789:+-TCPlay")
+    return f, int(w + 1) + int(w + 1) % 2, t, b - t
+
+
+def _osd_glyph(ch, px, color):
+    from PIL import Image, ImageDraw
+    import numpy as np
+    k = (ch, px, tuple(color))
+    t = _osd_glyph_cache.get(k)
+    if t is None:
+        f, cw, top, hh = _osd_cell(px)
+        im = Image.new("RGBA", (cw, hh + hh % 2), (0, 0, 0, 0))
+        ImageDraw.Draw(im).text(((cw - f.getlength(ch)) / 2.0, -top), ch, font=f, fill=tuple(color) + (255,))
+        t = _osd_tile(np.asarray(im), 0, 0) or {{}}
+        if len(_osd_glyph_cache) > 2000:
+            _osd_glyph_cache.clear()
+        _osd_glyph_cache[k] = t
+    return t
+
+
+def _osd_counter_tiles(text, px, color, x, y, bg=170):
+    """Texte à chasse fixe : fond uni et glyphes en cache, FUSIONNÉS en une seule tuile (un seul
+    mélange par image, pas un par glyphe sur le fond) — par simple composition « over » en entiers."""
+    import numpy as np
+    _f, cw, _top, hh = _osd_cell(px)
+    pad = max(2, px // 6)
+    pad += pad % 2
+    b = _osd_box_tile(len(text) * cw + 2 * pad, hh + 2 * pad, (0, 0, 0), x, y, alpha=bg)
+    WT = _osd_wt()
+    t = dict(b, uni=False)
+    for k, n in (("ia", "h"), ("ya", "h"), ("iac", "hc"), ("ua", "hc"), ("va", "hc")):
+        wd = b["w"] if n == "h" else b["wc"]
+        t[k] = np.full((b[n], wd), b[k], WT)
+    hx = 1 if CHROMA == "444" else 2
+    for i, ch in enumerate(text):
+        g = _osd_glyph(ch, px, color) if ch != " " else None
+        if not g:
+            continue
+        gx, gy = pad + i * cw, pad
+        for ia_k, pre_ks, sx, sy in (("ia", ("ya",), gx, gy), ("iac", ("ua", "va"), gx // hx, gy // _CH)):
+            gi = g[ia_k]
+            hh_, ww_ = gi.shape
+            sl = (slice(sy, sy + hh_), slice(sx, sx + ww_))
+            bi = t[ia_k][sl].astype(np.uint32)
+            for pk in pre_ks:                       # pré_out = pré_glyphe + pré_fond·(256−a_g)/256
+                t[pk][sl] = (g[pk].astype(np.uint32) + ((t[pk][sl].astype(np.uint32) * gi) >> 8)).astype(WT)
+            t[ia_k][sl] = ((bi * gi) >> 8).astype(WT)   # (1−a_out) = (1−a_fond)(1−a_glyphe)
+    return [t]
+
+
+def _osd_hms(s, frames=False, fps=25, ceil=False):
+    import math
+    s = max(0.0, float(s or 0.0))
+    if frames:
+        n = int(math.ceil(s * fps - 1e-6) if ceil else math.floor(s * fps + 1e-6))
+        return "%02d:%02d:%02d:%02d" % (n // (3600 * fps), n // (60 * fps) % 60, n // fps % 60, n % fps)
+    n = int(math.ceil(s - 1e-6) if ceil else math.floor(s + 1e-6))
+    return "%02d:%02d:%02d" % (n // 3600, n // 60 % 60, n % 60)
+
+
+def _osd_state_key(info):
+    if info.get("eof") and not info.get("playing"):
+        return "end"
+    if info.get("cue"):
+        return "cue"
+    if info.get("paused"):
+        return "pause"
+    if not info.get("file"):
+        return "stop"
+    if info.get("looping"):
+        return "loop"
+    return "play" if info.get("playing") else "stop"
+
+
+def _osd_specs(o, info, OW, OH):
+    """Ce que montre chaque élément ACTIF : {{clé: (signature, fabrique de tuile(s))}}. La signature
+    décide du redessin — seul ce qui a changé repasse par Pillow."""
+    import math
+    import numpy as np
+    L = _OSD_TXT.get(o.get("lang"), _OSD_TXT["fr"])
+    E = o["elements"]
+    stk = _osd_state_key(info)
+    col = _OSD_COL[stk]
+    fr = bool(o.get("frames"))
+    pos, dur = float(info.get("position") or 0.0), float(info.get("duration") or 0.0)
+    ip = info.get("in_point") or 0.0
+    end = info.get("out_point") or dur
+    rem = max(0.0, end - pos) if end else 0.0
+    out = {{}}
+
+    def on(k):
+        return bool((E.get(k) or {{}}).get("on"))
+
+    def geo(k):
+        e = E[k]
+        return int(e["x"] * OW), int(e["y"] * OH), max(6, int(e["s"] * OH))
+
+    def text(k, s, c, counter=False):
+        x, y, px = geo(k)
+        if counter:
+            out[k] = ((s, tuple(c), x, y, px), lambda: _osd_counter_tiles(s, px, c, x, y))
+        else:
+            out[k] = ((s, tuple(c), x, y, px), lambda: [_osd_text_tile(s, px, c, x, y)])
+    if on("border"):
+        th = max(2, int(E["border"]["s"] * OH))
+
+        def _border(th=th, c=col):
+            return [_osd_box_tile(OW, th, c, 0, 0), _osd_box_tile(OW, th, c, 0, OH - th),
+                    _osd_box_tile(th, OH - 2 * th, c, 0, th), _osd_box_tile(th, OH - 2 * th, c, OW - th, th)]
+        out["border"] = ((stk, th), _border)
+    if on("state"):
+        text("state", L[stk], col)
+    if on("title") and info.get("file"):
+        text("title", info.get("title") or os.path.basename(info["file"]), (255, 255, 255))
+    if on("elapsed") and info.get("file"):
+        text("elapsed", "+" + _osd_hms(pos - ip, fr, FPS), (255, 255, 255), True)
+    if on("remaining") and end:
+        c = ((230, 40, 40) if rem <= float(o["alert_s"]) else
+             (255, 150, 0) if rem <= float(o["warn_s"]) else (255, 255, 255))
+        text("remaining", "-" + _osd_hms(rem, fr, FPS, ceil=True), c, True)
+    if on("tc") and info.get("file") and info.get("clip_tc"):      # TC du clip : seulement s'il en porte un
+        n = int(info.get("clip_tc") or 0) + int(round(pos * FPS))
+        text("tc", "%02d:%02d:%02d:%02d" % (n // (3600 * FPS) % 24, n // (60 * FPS) % 60, n // FPS % 60, n % FPS),
+             (255, 255, 255), True)
+    if on("pl_pos") and info.get("pl_index", -1) >= 0 and info.get("pl_n"):
+        text("pl_pos", "%d/%d" % (info["pl_index"] + 1, info["pl_n"]), (255, 255, 255), True)
+    if on("next") and info.get("next"):
+        text("next", L["next"] + info["next"], (220, 220, 220))
+    if on("pl_remaining") and info.get("pl_index", -1) >= 0:
+        text("pl_remaining", L["pl"] + "-" + _osd_hms(rem + float(info.get("pl_after") or 0.0), False, FPS, ceil=True),
+             (220, 220, 220))
+    if on("progress") and dur > 0:
+        e = E["progress"]
+        x, y = int(e["x"] * OW), int(e["y"] * OH)
+        w, h = max(8, int(e.get("w", 0.96) * OW)), max(3, int(e["s"] * OH))
+        fill = int(round(w * min(1.0, pos / dur)))
+        mi = int(w * min(1.0, ip / dur)) if info.get("in_point") else None
+        mo = int(w * min(1.0, end / dur)) if info.get("out_point") else None
+
+        def _bar(x=x, y=y, w=w, h=h, fill=fill, mi=mi, mo=mo, c=col):
+            # Aplats seulement (fond, remplissage, repères In/Out) : rien à convertir par pixel.
+            t = [_osd_box_tile(w, h, (0, 0, 0), x, y, alpha=150)]
+            if fill >= 2:
+                t.append(_osd_box_tile(fill, h, c, x, y))
+            for m in (mi, mo):
+                if m is not None:
+                    t.append(_osd_box_tile(3, h, (255, 255, 255), x + max(0, m - 1), y))
+            return t
+        out["progress"] = ((fill, mi, mo, stk, x, y, w, h), _bar)
+    if on("levels"):
+        e = E["levels"]
+        x, y, hh = int(e["x"] * OW), int(e["y"] * OH), max(10, int(e["s"] * OH))
+        outs = [i for i, r in enumerate(info.get("route") or []) if r]
+        lv = info.get("levels") or []
+        bw = max(3, OW // 220)
+        # Niveau crête → dBFS sur -60..0, quantifié à 1/40 : le calque n'est redessiné que si une
+        # barre bouge d'un cran (≤ 10 fois par seconde, cf. _osd_render).
+        q = tuple(int(max(0.0, min(1.0, (20.0 * math.log10(max(1e-6, float(lv[i]) if i < len(lv) else 0.0))
+                                          + 60.0) / 60.0)) * 40) for i in outs)
+
+        def _meters(x=x, y=y, hh=hh, q=q, bw=bw):
+            if not q:
+                return []
+            w = len(q) * (bw + 2) + 2
+            rgba = np.zeros((hh, w, 4), np.uint8)
+            rgba[...] = (0, 0, 0, 150)
+            for i, v in enumerate(q):
+                n = int(hh * v / 40)
+                if not n:
+                    continue
+                x0 = 2 + i * (bw + 2)
+                col_ = np.zeros((n, 4), np.uint8)
+                rows = np.arange(hh - n, hh)
+                frac = 1.0 - rows / float(hh)
+                col_[:] = (40, 200, 90, 255)
+                col_[frac > 0.75] = (255, 200, 0, 255)
+                col_[frac > 0.9] = (230, 40, 40, 255)
+                rgba[hh - n:, x0:x0 + bw] = col_[:, None, :]
+            return [_osd_tile(rgba, x, y)]
+        out["levels"] = (q, _meters)
+    return out
+
+
+class _OsdLayer:
+    """Calque OSD : tuiles par élément, refaites seulement quand leur signature change."""
+
+    def __init__(self, OW, OH):
+        self.OW, self.OH = OW, OH
+        self.tiles = {{}}            # clé → (signature, [tuiles])
+        self.redraws = 0
+        self._lv_t = 0.0
+
+    def update(self, o, info):
+        specs = _osd_specs(o, info, self.OW, self.OH)
+        now = time.monotonic()
+        for k in list(self.tiles):
+            if k not in specs:
+                del self.tiles[k]
+        for k, (sig, make) in specs.items():
+            old = self.tiles.get(k)
+            if old is not None and old[0] == sig:
+                continue
+            if k == "levels" and old is not None and now - self._lv_t < 0.1:
+                continue                             # niveaux : 10 rafraîchissements/s au plus
+            if k == "levels":
+                self._lv_t = now
+            self.tiles[k] = (sig, [t for t in make() if t is not None])
+            self.redraws += 1
+
+    def all(self):
+        for _sig, ts in self.tiles.values():
+            for t in ts:
+                yield t
+
+
+def _osd_blend(plane, ia, pre, x0, y0, h, w, r_lo, r_hi):
+    """dst = (dst·(256−a) + pré) >> 8 sur les lignes [r_lo, r_hi) du plan, là où la tuile tombe ;
+    `ia`/`pré` tableaux, ou scalaires pour un aplat. Opérations en place, entier 16 bits en 8 bits."""
+    ya, yb = max(y0, r_lo), min(y0 + h, r_hi, plane.shape[0])
+    xb = min(x0 + w, plane.shape[1])
+    if ya >= yb or xb <= x0:
+        return
+    reg = plane[ya:yb, x0:xb]
+    t = reg.astype(_osd_wt())
+    if isinstance(ia, int):
+        t *= ia
+        t += pre
+    else:
+        t *= ia[ya - y0:yb - y0, :xb - x0]
+        t += pre[ya - y0:yb - y0, :xb - x0]
+    t >>= 8
+    reg[:] = t
+
+
+def _osd_rows(t, parity):
+    """Lignes LUMA [début, fin) du grain que couvre la tuile (champ : moitié)."""
+    if parity is None:
+        return t["y"], t["y"] + t["h"]
+    return t["y"] // 2, (t["y"] + t["h"] + 1) // 2
+
+
+def _osd_apply(tiles, Y, U, V, r_lo, r_hi, parity=None):
+    """Pose les tuiles sur les lignes LUMA [r_lo, r_hi) d'un grain (plans Y, U, V). `parity` : champ
+    d'un grain entrelacé (0 = lignes paires de l'image) — la tuile est prise une ligne sur deux."""
+    cv = _CH
+    hx = 1 if CHROMA == "444" else 2
+    for t in tiles:
+        ia, ya, iac, ua, va = t["ia"], t["ya"], t["iac"], t["ua"], t["va"]
+        x, y, h, w, hc, wc = t["x"], t["y"], t["h"], t["w"], t["hc"], t["wc"]
+        if parity is not None:
+            if not t.get("uni"):
+                ia, ya, iac, ua, va = ia[parity::2], ya[parity::2], iac[parity::2], ua[parity::2], va[parity::2]
+            h, hc, y = (h - parity + 1) // 2, (hc - parity + 1) // 2, y // 2
+        _osd_blend(Y, ia, ya, x, y, h, w, r_lo, r_hi)
+        _osd_blend(U, iac, ua, x // hx, y // cv, hc, wc, r_lo // cv, -(-r_hi // cv))
+        _osd_blend(V, iac, va, x // hx, y // cv, hc, wc, r_lo // cv, -(-r_hi // cv))
+
+
+def _osd_scaler(src_w, src_h, OW, OHg):
+    """Copie (éventuellement réduite) des lignes [r0, r1) d'un plan source vers la sortie. Réduction
+    par moitié exacte = vue à pas 2 (copie seule) ; autre rapport = plus proche voisin (np.take)."""
+    import numpy as np
+    if (OW, OHg) == (src_w, src_h):
+        def _full(dst, src, r0, r1, cw=1, chh=1):
+            np.copyto(dst[r0:r1], src[r0:r1])
+        return _full
+    half = (OW * 2 == src_w and OHg * 2 == src_h)
+    ri = (np.arange(OHg) * src_h) // OHg
+    ci = (np.arange(OW) * src_w) // OW
+
+    def _scaled(dst, src, r0, r1, cw=1, chh=1):
+        if half:
+            np.copyto(dst[r0:r1], src[2 * r0:2 * r1:2, ::2])
+            return
+        rr = ri[::chh][r0:r1] // chh if chh > 1 else ri[r0:r1]
+        cc = ci[::cw] // cw if cw > 1 else ci
+        np.take(np.take(src, rr, axis=0), cc, axis=1, out=dst[r0:r1])
+    return _scaled
+
+
+_osd = {{"cfg": None, "thread": None, "stop": None, "lock": threading.Lock(), "stats": {{}}}}
+_osd_slow = {{"t": 0.0, "next": "", "pl_after": 0.0}}
+
+
+def _osd_info():
+    """Instantané de ce que montre l'OSD, pris à CHAQUE grain (le plus lent — suivant, reste de la
+    playlist — recalculé deux fois par seconde au plus)."""
+    now = time.monotonic()
+    with state_lock:
+        idx, pl = state["pl_index"], state["playlist"]
+        cur = pl[idx] if 0 <= idx < len(pl) else None
+        info = {{"file": state["file"], "title": state.get("title"), "paused": state["paused"],
+                "cue": bool(state.get("cue")), "in_point": state["in_point"], "out_point": state["out_point"],
+                "pl_index": idx, "pl_n": len(pl), "clip_tc": state.get("_clip_tc") or 0,
+                "route": list(state["audio"]["route"]),
+                "looping": bool((cur and cur.get("loop")) or state["range_loop"]
+                                or (idx < 0 and state["loop"] and not state.get("queued")))}}
+        if now - _osd_slow["t"] > 0.5:
+            _osd_slow["t"] = now
+            q = state.get("queued") if idx < 0 else None
+            nxt = q
+            if nxt is None and idx >= 0 and pl and state["pl_auto"]:
+                j = idx + 1
+                if j >= len(pl) and state["pl_loop"]:
+                    j = 0
+                nxt = pl[j] if j < len(pl) else None
+            _osd_slow["next"] = ((nxt.get("title") or os.path.basename(nxt.get("file") or "") or nxt.get("asset") or "")
+                                 if nxt else "")
+            after = 0.0
+            for it in (pl[idx + 1:] if idx >= 0 else []):
+                d = _dur_cached(_resolve_path(it.get("file") or ""))
+                after += max(0.0, (it.get("out") or d) - (it.get("in") or 0.0))
+            _osd_slow["pl_after"] = after
+        info["next"], info["pl_after"] = _osd_slow["next"], _osd_slow["pl_after"]
+    with metrics_lock:
+        info.update(position=metrics.get("position", 0.0), duration=metrics.get("duration", 0.0),
+                    playing=bool(metrics.get("playing")), eof=bool(metrics.get("eof")),
+                    levels=list(metrics.get("levels") or []))
+    return info
+
+
+def _osd_flow_remove(inst):
+    """Retire le flux OSD du domaine (désactivé = flux NON présent, pas un flux figé). Le répertoire
+    du flux seulement : jamais de ramasse-miettes global (il détruit les flux d'autres processus)."""
+    import shutil
+    try:
+        shutil.rmtree(os.path.join(inst.domain, bobimxl.flow_id(OSD_SHM) + ".mxl-flow"))
+    except FileNotFoundError:
+        pass
+    except Exception as e:                                            # noqa: BLE001
+        log("OSD : flux non retiré (%s)" % e, "warning")
+
+
+def _osd_run(stop, o):
+    """Fil de l'OSD : lit chaque grain de l'antenne, écrit le grain OSD au même index."""
+    import numpy as np
+    OW, OH = _osd_dims(o)
+    OHg = OH // 2 if INTERLACED else OH
+    Hg = HEIGHT // 2 if INTERLACED else HEIGHT
+    dt = np.uint16 if _BPS == 2 else np.uint8
+    cw = 1 if CHROMA == "444" else 2
+    sh = _out_slice_h(OH, _CH) if (SLICE_MODE and not INTERLACED) else 0
+    inst = bobimxl.Instance()
+    writer = bobimxl.Writer(inst, OSD_SHM, OW, OH, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN, interlace=SCAN,
+                            **({{"slice_height": sh}} if sh else {{}}))
+    log("OSD : en service (%dx%d%s)" % (OW, OH, ", tranches de %d lignes" % sh if sh else ""), "info")
+    reader = None
+    scale_y = _osd_scaler(WIDTH, Hg, OW, OHg)
+    reduced = (OW, OHg) != (WIDTH, Hg)
+    layer = _OsdLayer(OW, OH)
+    n_in = WIDTH * Hg
+    n_c = (WIDTH // cw) * (Hg // _CH)
+    o_y = OW * OHg
+    o_c = (OW // cw) * (OHg // _CH)
+    period_ns = int(1e9 * FPS_DEN / FPS_NUM / (2 if INTERLACED else 1))
+    last = None
+    win_t, win_n, win_ms = time.monotonic(), 0, 0.0
+    try:
+        while not stop.is_set():
+            if reader is None:
+                try:
+                    reader = bobimxl.Reader(inst, VIDEO_SHM)
+                except Exception:
+                    time.sleep(0.2)
+                    continue
+            h = reader.head_index()
+            if h == bobimxl.MXL_UNDEFINED_INDEX:
+                time.sleep(0.02)
+                continue
+            want = h if (last is None or h > last + 2 or h < last) else last + 1
+            g = reader.get(want, timeout_ns=2 * period_ns)
+            if g is None:
+                time.sleep(0.001)
+                continue
+            t0 = time.perf_counter()
+            idx, _gi, view = g
+            last = idx
+            cfg = _osd["cfg"] or o
+            layer.update(cfg, _osd_info())
+            tiles = list(layer.all())
+            src = view.view(dt)
+            Yi = src[:n_in].reshape(Hg, WIDTH)
+            Ui = src[n_in:n_in + n_c].reshape(Hg // _CH, WIDTH // cw)
+            Vi = src[n_in + n_c:n_in + 2 * n_c].reshape(Hg // _CH, WIDTH // cw)
+            _oi, gi_o, vw = writer.open_grain(src_index=idx)
+            dst = vw.view(dt)
+            Yo = dst[:o_y].reshape(OHg, OW)
+            Uo = dst[o_y:o_y + o_c].reshape(OHg // _CH, OW // cw)
+            Vo = dst[o_y + o_c:o_y + 2 * o_c].reshape(OHg // _CH, OW // cw)
+            par = (idx & 1) if INTERLACED else None
+            bands = [(k * sh, (k + 1) * sh) for k in range(OHg // sh)] if sh else [(0, OHg)]
+            # Tuiles réparties par bande UNE fois par grain : une bande ne parcourt que les siennes
+            # (sinon chaque bande essayait chaque tuile — 1000 appels par image en 1080 tranché).
+            spans = [(t, _osd_rows(t, par)) for t in tiles]
+            try:
+                if reduced:
+                    # Réduction : d'UN bloc (un appel numpy par plan) — bande par bande, les
+                    # appels coûtaient plus que le travail (mesuré 2026-10-11 : 11,8 ms par image
+                    # en 1280×720 tranché, contre 4,4 ms en pleine définition). Les bandes ne font
+                    # plus que poser le calque et publier.
+                    scale_y(Yo, Yi, 0, OHg)
+                    scale_y(Uo, Ui, 0, OHg // _CH, cw, _CH)
+                    scale_y(Vo, Vi, 0, OHg // _CH, cw, _CH)
+                for k, (r0, r1) in enumerate(bands):
+                    if not reduced:
+                        scale_y(Yo, Yi, r0, r1)
+                        scale_y(Uo, Ui, r0 // _CH, r1 // _CH, cw, _CH)
+                        scale_y(Vo, Vi, r0 // _CH, r1 // _CH, cw, _CH)
+                    mine = [t for t, (a0, a1) in spans if a0 < r1 and a1 > r0]
+                    if mine:
+                        _osd_apply(mine, Yo, Uo, Vo, r0, r1, par)
+                    if sh and k + 1 < len(bands):
+                        writer.commit(gi_o, valid_slices=k + 1)   # bande k publiée : l'aval démarre
+            finally:
+                writer.commit(gi_o)
+            win_n += 1
+            win_ms += (time.perf_counter() - t0) * 1e3
+            if time.monotonic() - win_t >= 1.0:
+                dtw = time.monotonic() - win_t
+                _osd["stats"] = {{"fps": round(win_n / dtw, 1), "render_ms": round(win_ms / max(1, win_n), 2),
+                                 "redraws_s": round(layer.redraws / dtw, 1), "width": OW, "height": OH,
+                                 "slice_height": sh}}
+                layer.redraws = 0
+                win_t, win_n, win_ms = time.monotonic(), 0, 0.0
+    finally:
+        try:
+            writer.close()
+        except Exception:
+            pass
+        if reader is not None:
+            try:
+                reader.close()
+            except Exception:
+                pass
+        _osd_flow_remove(inst)
+        try:
+            inst.close()
+        except Exception:
+            pass
+        _osd["stats"] = {{}}
+        log("OSD : arrêté, flux %s retiré" % OSD_SHM, "info")
+
+
+def _osd_supervised(stop, o):
+    """Le fil OSD ne doit pas mourir en silence : relance après une exception, tant qu'il est voulu."""
+    while not stop.is_set():
+        try:
+            _osd_run(stop, o)
+        except Exception:
+            import traceback
+            log("OSD : exception — relance dans 1 s\n%s" % traceback.format_exc(), "error")
+            stop.wait(1.0)
+
+
+def _osd_apply_cfg(new, persist=True):
+    """Nouvelle config OSD : démarre / arrête / redémarre le fil seulement si `enabled` ou la
+    définition changent ; le reste (éléments, seuils) s'applique au grain suivant."""
+    with _osd["lock"]:
+        old = _osd["cfg"] or {{}}
+        _osd["cfg"] = new
+        restart_needed = (bool(new.get("enabled")) != bool(old.get("enabled"))
+                          or _osd_dims(new) != _osd_dims(old or new) or _osd["thread"] is None)
+        if restart_needed or not new.get("enabled"):
+            if _osd["thread"] is not None:
+                _osd["stop"].set()
+                _osd["thread"].join(timeout=5)
+                _osd["thread"] = _osd["stop"] = None
+            if new.get("enabled"):
+                stop = threading.Event()
+                th = threading.Thread(target=_osd_supervised, args=(stop, new), name="osd", daemon=True)
+                _osd["stop"], _osd["thread"] = stop, th
+                th.start()
+    if persist:
+        _osd_save(new)
+    return new
+
+
 # ─── HTTP : :8080 metrics + :8082 control ─────────────────────────────────────
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -2017,19 +2816,25 @@ class ControlHandler(BaseHTTPRequestHandler):
             # Entrées de la playlist courante pour le sélecteur d'action « aller à l'entrée N ».
             with state_lock: pl = list(state["playlist"])
             items = [{{"value": i,
-                       "label": (os.path.basename(it.get("file") or "") or ("Entrée %d" % (i + 1)))}}
+                       "label": (it.get("title") or os.path.basename(it.get("file") or "") or it.get("asset")
+                                 or ("Entrée %d" % (i + 1)))}}
                      for i, it in enumerate(pl)]
             return self._reply(200, {{"items": items}})
         if path == "/state":
             with state_lock: s = dict(state)
             with metrics_lock: m = dict(metrics)
             # playlist enrichie : durée (cache) par clip pour les colonnes TC/Antenne
+            # `avail` : « here » (copie sur ce nœud) | « missing » (à rapatrier, cf. console).
             pl_out = []
             for it in s["playlist"]:
-                d = _dur_cached(_resolve_path(it.get("file")))
-                pl_out.append(dict(it, duration=round(d, 2)))
+                av = _entry_avail(it)
+                d = _dur_cached(_resolve_path(it.get("file"))) if av == "here" else 0.0
+                pl_out.append(dict(it, duration=round(d, 2), avail=av))
+            q = s.get("queued")
             self._reply(200, {{
-                "file": s["file"], "loop": s["loop"], "paused": s["paused"],
+                "file": s["file"], "asset": s.get("asset"), "title": s.get("title"),
+                "queued": dict(q, avail=_entry_avail(q)) if q else None,
+                "loop": s["loop"], "paused": s["paused"],
                 "playing": m["playing"], "fps": m["fps"], "fresh_fps": m.get("fresh_fps", 0.0),
                 "slots_missed": m.get("slots_missed", 0),
                 "position": m.get("position", 0.0), "duration": m.get("duration", 0.0),
@@ -2048,7 +2853,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "source": m.get("source"),
                 "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
-                "ext_copy": {{k: v for k, v in _ext.items() if k != "t0"}},
+                # Sortie OSD : réglages, flux (absent = désactivé), coût mesuré (cf. _osd_run).
+                "osd": _osd["cfg"], "osd_enabled": bool((_osd["cfg"] or {{}}).get("enabled")),
+                "osd_flow": OSD_SHM if (_osd["cfg"] or {{}}).get("enabled") else None,
+                "osd_stats": dict(_osd["stats"]),
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
                 # Lecture en différé d'un fichier en cours d'enregistrement : `duration` croît,
                 # `behind_live_s` = retard sur ce qui est déjà écrit (conditions de macro).
@@ -2074,17 +2882,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             # et récents. Les fiches manquantes se demandent par lots à /media_info.
             with state_lock:
                 rec = list(_recent)
-            self._reply(200, {{"files": _list_files(), "recent": rec, "media_root": MEDIA_ROOT,
-                               "network": os.path.isdir(EXT_ROOT)}})
-        elif path == "/browse":
-            # Serveur réseau, UN niveau : ?path=<partage>/<dossier>
-            rel = ((self._qs().get("path") or [""])[0] or "").strip()
-            if not os.path.isdir(EXT_ROOT):
-                self._reply(200, {{"available": False, "path": "", "dirs": [], "files": []}}); return
-            r = _ext_browse(rel)
-            if r is None:
-                self._reply(404, {{"available": True, "error": "dossier introuvable", "path": rel}}); return
-            self._reply(200, dict(r, available=True, path=rel.strip("/")))
+            self._reply(200, {{"files": _list_files(), "recent": rec, "media_root": MEDIA_ROOT}})
         elif path == "/lists":
             self._reply(200, {{"lists": _list_playlists(), "dir": PLAYLIST_DIR}})
         elif path == "/thumb":
@@ -2163,33 +2961,47 @@ class ControlHandler(BaseHTTPRequestHandler):
                 if inf is not None:
                     out[rel] = inf
             self._reply(200, {{"info": out}})
-        elif path == "/file" and (body.get("file") or "").strip().startswith(EXT_PREFIX):
-            # Fichier du SERVEUR RÉSEAU : copie locale d'abord, chargement à la fin de la copie.
-            cue_ext = bool(body.get("cue"))
-            def _load(local_rel):
-                _recent_add(local_rel)
-                with state_lock:
-                    state["file"] = local_rel; state["seek"] = 0.0; state["paused"] = False
-                    state["cue"] = cue_ext
-                    state["pl_index"] = -1; state["in_point"] = None; state["out_point"] = None
-                restart()
-            ok, err = _ext_fetch(body["file"].strip()[len(EXT_PREFIX):], _load)
-            if not ok:
-                self._reply(409, {{"ok": False, "error": err}}); return
-            self._reply(200, {{"ok": True, "copying": _ext["state"] == "copie", "dst": _ext["dst"]}})
         elif path == "/file":
-            _recent_add(body.get("file"))
+            # `file` (chemin vu par le conteneur) et/ou `asset` (identité : la copie présente ICI
+            # fait foi) ; `title` = titre de la fiche, pour l'OSD. Sans copie ici : 409 `missing`,
+            # la console rapatrie (copie vérifiée) puis recharge.
+            item = _adopt_identity([_pl_item(body)])[0]
+            f = _entry_path(item)
+            if not f:
+                return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),
+                                   "asset": item["asset"], "error": "média sans copie sur ce nœud" if item["asset"]
+                                   else "fichier manquant"}})
+            _recent_add(f)
             with state_lock:
-                state["file"] = (body.get("file") or "").strip()
-                state["seek"] = 0.0
-                state["paused"] = False
-                # `cue` : chargé calé sur sa 1re image, en pause (geste « charger » de la
-                # bibliothèque) ; sans, le média part à l'antenne (comportement historique).
-                state["cue"] = bool(body.get("cue"))
-                state["pl_index"] = -1        # charger un fichier sort du mode playlist
-                state["in_point"] = None; state["out_point"] = None
+                state.update(file=f, asset=item["asset"], title=item["title"], seek=0.0, paused=False,
+                             # `cue` : chargé calé sur sa 1re image, en pause (geste « charger » de la
+                             # bibliothèque) ; sans, le média part à l'antenne (comportement historique).
+                             cue=bool(body.get("cue")),
+                             pl_index=-1,             # charger un fichier sort du mode playlist
+                             in_point=None, out_point=None)
             restart()
-            self._reply(200, {{"ok": True, "file": state["file"]}})
+            self._reply(200, {{"ok": True, "file": f}})
+        elif path == "/drop":
+            # GLISSER un média sur le player : règle d'antenne (cf. _drop).
+            item = _adopt_identity([_pl_item(body)])[0]
+            f = _entry_path(item)
+            if not f:
+                return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),
+                                   "asset": item["asset"], "error": "média sans copie sur ce nœud" if item["asset"]
+                                   else "fichier manquant"}})
+            mode, j = _drop(item, f)
+            self._reply(200, {{"ok": True, "mode": mode, "pl_index": j, "file": f}})
+        elif path == "/queue":
+            # Le SUIVANT hors playlist : {{clear: true}} l'annule ; sinon un média (file/asset).
+            if body.get("clear"):
+                with state_lock: state["queued"] = None
+                return self._reply(200, {{"ok": True, "queued": None}})
+            item = _adopt_identity([_pl_item(body)])[0]
+            if not (item["file"] or item["asset"]):
+                return self._reply(400, {{"ok": False, "error": "fichier ou asset requis"}})
+            with state_lock:
+                state["queued"] = item
+            self._reply(200, {{"ok": True, "queued": item}})
         elif path == "/cue":
             with state_lock:
                 state["seek"] = (state["in_point"] or 0.0)
@@ -2238,8 +3050,8 @@ class ControlHandler(BaseHTTPRequestHandler):
             with state_lock: state["range_loop"] = bool(body.get("on", True))
             self._reply(200, {{"ok": True}})
         elif path == "/playlist":
-            items = [_pl_item(x) for x in (body.get("files") or [])]
-            items = [it for it in items if it["file"]]
+            items = _adopt_identity([_pl_item(x) for x in (body.get("files") or [])])
+            items = [it for it in items if it["file"] or it["asset"]]
             with state_lock:
                 state["playlist"] = items
                 state["_ant_frames"] = 0; _native_antenna_reset()
@@ -2247,25 +3059,15 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["pl_index"] = -1
             threading.Thread(target=_probe_playlist_durations, daemon=True).start()
             self._reply(200, {{"ok": True, "playlist": items}})
-        elif path == "/pl_add" and (body.get("file") or "").strip().startswith(EXT_PREFIX):
-            # Fichier réseau : copié, PUIS ajouté (la playlist ne pointe que des fichiers locaux).
-            def _add(local_rel):
-                with state_lock:
-                    state["playlist"].append(_pl_item(local_rel))
-                threading.Thread(target=_probe_playlist_durations, daemon=True).start()
-            ok, err = _ext_fetch(body["file"].strip()[len(EXT_PREFIX):], _add)
-            if not ok:
-                self._reply(409, {{"ok": False, "error": err}}); return
-            self._reply(200, {{"ok": True, "copying": _ext["state"] == "copie", "dst": _ext["dst"]}})
         elif path == "/pl_add":
-            item = _pl_item(body.get("file") or "")
-            if not item["file"]:
+            item = _adopt_identity([_pl_item(body)])[0]
+            if not (item["file"] or item["asset"]):
                 self._reply(400, {{"ok": False, "error": "fichier manquant"}}); return
             with state_lock:
                 state["playlist"].append(item)
                 idx = len(state["playlist"]) - 1
             threading.Thread(target=_probe_playlist_durations, daemon=True).start()
-            self._reply(200, {{"ok": True, "pl_index": idx, "file": item["file"]}})
+            self._reply(200, {{"ok": True, "pl_index": idx, "file": item["file"], "asset": item["asset"]}})
         elif path == "/savelist":
             name, err = _save_playlist(body.get("name"))
             if err: self._reply(400, {{"ok": False, "error": err}})
@@ -2279,40 +3081,39 @@ class ControlHandler(BaseHTTPRequestHandler):
             # play=False (défaut, double-clic) => calé sur la 1re image, en pause (cue).
             i = int(body.get("index") or 0)
             play = bool(body.get("play", False))
+            missing = None
             with state_lock:
                 pl = state["playlist"]
-                if 0 <= i < len(pl):
-                    it = pl[i]
-                    state["pl_index"] = i; state["file"] = it["file"]
-                    state["in_point"] = it.get("in"); state["out_point"] = it.get("out")
-                    state["seek"] = it.get("in") or 0.0
-                    state["paused"] = False
+                ok = 0 <= i < len(pl)
+                f = _entry_path(pl[i]) if ok else ""
+                if ok and not f:
+                    ok, missing = False, pl[i].get("asset") or pl[i].get("file")
+                elif ok:
+                    state.update(_entry_updates(pl[i], f, i))
                     state["cue"] = (not play)   # cue => 1re image puis re-pause
-                    ok = True
-                else:
-                    ok = False
             if ok: restart()
+            if missing:
+                return self._reply(409, {{"ok": False, "missing": True, "asset": missing,
+                                          "error": "média sans copie sur ce nœud"}})
             self._reply(200 if ok else 400, {{"ok": ok, "pl_index": state["pl_index"]}})
         elif path == "/plnext" or path == "/plprev":
             # Navigation : play=True garde la lecture, sinon cale en pause sur la 1re image.
             step = 1 if path == "/plnext" else -1
             play = bool(body.get("play", False))
             with state_lock:
-                pl = state["playlist"]; i = state["pl_index"]
-                if pl:
-                    if i < 0: i = 0
+                pl = state["playlist"]; i = state["pl_index"]; ok = False
+                # Une entrée sans copie sur ce nœud est SAUTÉE (dans le sens de la navigation).
+                for _n in range(len(pl)):
+                    if i < 0 and _n == 0: i = 0
                     else: i = i + step
                     if i >= len(pl): i = 0 if state["pl_loop"] else len(pl) - 1
                     if i < 0: i = len(pl) - 1 if state["pl_loop"] else 0
-                    it = pl[i]
-                    state["pl_index"] = i; state["file"] = it["file"]
-                    state["in_point"] = it.get("in"); state["out_point"] = it.get("out")
-                    state["seek"] = it.get("in") or 0.0
-                    state["paused"] = False
-                    state["cue"] = (not play)
-                    ok = True
-                else:
-                    ok = False
+                    f = _entry_path(pl[i])
+                    if f:
+                        state.update(_entry_updates(pl[i], f, i))
+                        state["cue"] = (not play)
+                        ok = True
+                        break
             if ok: restart()
             self._reply(200 if ok else 400, {{"ok": ok, "pl_index": state["pl_index"]}})
         elif path == "/plopts":
@@ -2401,6 +3202,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                 route = list(au["route"])
             log("routage audio : %s" % ",".join(str(x) for x in route), "info")
             self._reply(200, {{"ok": True, "route": route}})
+        elif path == "/osd":
+            # Sortie OSD : {{enabled, res, warn_s, alert_s, frames, lang, elements:{{clé: {{on,x,y,s,w}}}}}},
+            # partiel ; formes courtes {{element, on}}. Activation / désactivation à chaud.
+            new = _osd_apply_cfg(_osd_clean(_osd["cfg"] or _osd_load(), body))
+            self._reply(200, {{"ok": True, "osd": new}})
         elif path == "/log_level":
             # Verbosité À CHAUD (pas de redéploiement) : instruction d'incident. Le niveau
             # PERSISTANT reste le champ `log_level` du config_schema ; celui-ci est volatil.
@@ -2411,6 +3217,7 @@ class ControlHandler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
+# ─── Serveurs et démarrage (les gardes hors ligne exécutent le script jusqu'ici) ──────────────
 try: os.makedirs(MEDIA_ROOT, exist_ok=True)
 except Exception: pass
 
@@ -2438,6 +3245,20 @@ def _supervised(fn):
 if _GENLOCK_OFF_ASKED:
     log("config genlock=off ignorée : le mode non genlocké est retiré depuis 0.24.0", "warning")
 _native_start()
+
+# Identités des médias du volume : une fois ici (la playlist de déploiement et le fichier à charger
+# s'y résolvent), puis tenues à jour en tâche de fond.
+try:
+    _asset_refresh()
+except Exception as e:                                                # noqa: BLE001
+    log("index des médias : %s" % e, "warning")
+_adopt_identity(state["playlist"])
+if (state["file"] or "").startswith(ASSET_PREFIX):
+    _it0 = _pl_item(state["file"])
+    state.update(file=_entry_path(_it0), asset=_it0["asset"])
+_supervised(_asset_watch)
+# OSD : désactivé par défaut ; sinon (choix enregistré de l'exploitant) relancé tel quel.
+_osd_apply_cfg(_osd_load(), persist=False)
 
 if state["playlist"]:
     threading.Thread(target=_probe_playlist_durations, daemon=True).start()

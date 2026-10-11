@@ -403,3 +403,28 @@
 .plb-flt-mode { color:var(--text-muted); display:inline-flex; gap:4px; align-items:center; }
 .plb-ask { background:var(--bg-input); color:var(--text); border:1px solid var(--accent); border-radius:4px; padding:4px 7px; font:inherit; font-size:0.95em; min-width:0; width:100%; }
 .plb-flt-none { color:var(--text-muted); }
+
+/* ── Glisser sur le player (charger) ── */
+.plb-grid.is-drop { outline:2px dashed var(--accent); outline-offset:2px; border-radius:8px; }
+/* ── Playlist par identité : média sans copie sur ce nœud ── */
+.plb-pl-table tr.missing .plb-nm { color:var(--text-muted); }
+.plb-pl-avail { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; }
+.plb-pl-avail.run { background:var(--accent-soft); color:var(--accent); }
+.plb-pl-avail.off { background:var(--status-stopped-bg); color:var(--status-stopped-fg); cursor:pointer; }
+/* ── Suivant (glissé pendant la lecture) ── */
+.plb-mv-next { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:0.85em; margin:6px 0;
+    padding:4px 8px; border-radius:6px; background:var(--accent-soft); }
+.plb-mv-next .btn { font-size:0.85em; padding:2px 8px; min-height:0; margin-left:auto; }
+/* ── Sortie OSD ── */
+.plb-osd-body { padding:8px 12px; display:flex; flex-direction:column; gap:8px; font-size:0.82em; }
+.plb-osd-row { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+.plb-osd-row input[type=number] { width:4.5em; }
+.plb-osd-scroll { overflow-x:auto; }
+.plb-osd-els { border-collapse:collapse; width:100%; }
+.plb-osd-els th { font-weight:500; color:var(--text-muted); text-align:left; padding:2px 4px; }
+.plb-osd-els td { padding:1px 4px; }
+.plb-osd-els input[type=number] { width:4em; }
+.plb-osd-presets .btn { font-size:0.9em; padding:3px 8px; min-height:0; }
+.plb-osd-presets select { max-width:12em; }
+.plb-osd-others { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:6px 0; }
+.plb-osd-stats { padding:6px 12px 9px; font-size:0.78em; color:var(--text-muted); font-variant-numeric:tabular-nums; }

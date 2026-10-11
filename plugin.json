@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.38.0",
+  "version": "0.39.0",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -88,6 +88,11 @@
           "bit_depth": 24,
           "channels": 2
         }
+      },
+      {
+        "essence": "video",
+        "shm": "{hostname}_osd",
+        "label": "OSD"
       }
     ],
     "consumes": [],
@@ -104,7 +109,6 @@
       "/file",
       "/state",
       "/files",
-      "/browse",
       "/speed",
       "/step",
       "/in",
@@ -130,18 +134,26 @@
       "/audio_route",
       "/audio_sources",
       "/library",
-      "/media_info"
+      "/media_info",
+      "/drop",
+      "/queue",
+      "/osd"
     ],
     "read_endpoints": [
       "/state",
       "/files",
-      "/browse",
       "/lists",
       "/thumb",
       "/pl_entries",
       "/audio_sources",
       "/library"
-    ]
+    ],
+    "recall": {
+      "source": "plugin_store",
+      "scope": "",
+      "endpoint": "/osd",
+      "value_key": "reglages"
+    }
   },
   "param_tree": {
     "global_groups": [
@@ -174,6 +186,28 @@
             ],
             "default": "info",
             "path": "log_level"
+          }
+        }
+      },
+      {
+        "label": "OSD (sortie incrustée)",
+        "endpoint": "/osd",
+        "fields": {
+          "warn_s": {
+            "label": "Temps restant : alerte orange (s)",
+            "type": "scale",
+            "min": 0,
+            "max": 600,
+            "default": 30,
+            "path": "osd.warn_s"
+          },
+          "alert_s": {
+            "label": "Temps restant : alerte rouge (s)",
+            "type": "scale",
+            "min": 0,
+            "max": 600,
+            "default": 10,
+            "path": "osd.alert_s"
           }
         }
       }
@@ -214,6 +248,30 @@
           "option_value": "path"
         }
       ]
+    },
+    {
+      "id": "drop",
+      "label": "Charger un média (le suivant si à l'antenne)",
+      "endpoint": "/drop",
+      "params": [
+        {
+          "key": "file",
+          "label": "Fichier",
+          "type": "text",
+          "options_endpoint": "/files",
+          "options_path": "files",
+          "option_value": "path"
+        }
+      ]
+    },
+    {
+      "id": "queue_clear",
+      "label": "Annuler le suivant",
+      "endpoint": "/queue",
+      "body": {
+        "clear": true
+      },
+      "params": []
     },
     {
       "id": "loadlist",
@@ -374,6 +432,128 @@
           "default": 3
         }
       ]
+    },
+    {
+      "id": "osd_enable",
+      "label": "OSD : activer / désactiver",
+      "endpoint": "/osd",
+      "params": [
+        {
+          "key": "enabled",
+          "label": "Activé",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "feedback": {
+        "state": "osd_enabled",
+        "value": true
+      }
+    },
+    {
+      "id": "osd_element",
+      "label": "OSD : afficher / masquer un élément",
+      "endpoint": "/osd",
+      "params": [
+        {
+          "key": "element",
+          "label": "Élément",
+          "type": "text",
+          "default": "remaining",
+          "options": [
+            {
+              "value": "border",
+              "label": "Cadre d'état"
+            },
+            {
+              "value": "state",
+              "label": "État"
+            },
+            {
+              "value": "title",
+              "label": "Nom du clip"
+            },
+            {
+              "value": "elapsed",
+              "label": "Temps écoulé"
+            },
+            {
+              "value": "remaining",
+              "label": "Temps restant"
+            },
+            {
+              "value": "tc",
+              "label": "TC du clip"
+            },
+            {
+              "value": "progress",
+              "label": "Barre de progression"
+            },
+            {
+              "value": "pl_pos",
+              "label": "Position dans la playlist"
+            },
+            {
+              "value": "next",
+              "label": "Clip suivant"
+            },
+            {
+              "value": "pl_remaining",
+              "label": "Reste de la playlist"
+            },
+            {
+              "value": "levels",
+              "label": "Niveaux audio"
+            }
+          ]
+        },
+        {
+          "key": "on",
+          "label": "Affiché",
+          "type": "bool",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "osd_res",
+      "label": "OSD : définition de sortie",
+      "endpoint": "/osd",
+      "params": [
+        {
+          "key": "res",
+          "label": "Définition",
+          "type": "text",
+          "default": "full",
+          "options": [
+            {
+              "value": "full",
+              "label": "Pleine"
+            },
+            {
+              "value": "1280x720",
+              "label": "1280×720"
+            },
+            {
+              "value": "half",
+              "label": "Moitié"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "osd_recall",
+      "label": "OSD : appliquer un préréglage de mise en page",
+      "core": "recall",
+      "params": [
+        {
+          "key": "memory",
+          "label": "Préréglage",
+          "type": "number",
+          "options_from": "recall"
+        }
+      ]
     }
   ],
   "state": [
@@ -425,6 +605,20 @@
       "endpoint": "/state",
       "path": "behind_live_s",
       "type": "number"
+    },
+    {
+      "id": "osd_enabled",
+      "label": "OSD actif",
+      "endpoint": "/state",
+      "path": "osd_enabled",
+      "type": "bool"
+    },
+    {
+      "id": "queued",
+      "label": "Un suivant est en attente",
+      "endpoint": "/state",
+      "path": "queued",
+      "type": "bool"
     }
   ],
   "config_schema": [

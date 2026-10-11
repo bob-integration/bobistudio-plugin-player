@@ -2,9 +2,15 @@
 
 Player broadcast : lit un fichier ou une playlist depuis `/mnt/media` et le produit dans le pipeline MXL (shm vidéo + audio 8 canaux). Transport pro : timecode interpolé, timeline scrubbable, vitesse variable, marques In/Out, rundown.
 
-## Charger un fichier
+## Charger un média
 
-Depuis **Médias → Player** : choisir un fichier dans la liste ou saisir un chemin, puis cliquer **Charger**. Le player démarre la lecture immédiatement.
+Depuis la bibliothèque (en bas de la page) : **double-clic**, bouton **Charger**, ou **glisser** la ligne sur le player. Le média est chargé **calé sur sa première image** ; **Lecture** le met à l'antenne.
+
+**Règle d'antenne** : si le player est **en lecture**, rien n'est coupé — le média glissé (ou chargé) devient le **suivant** : inséré après le clip courant en playlist, ou affiché « Suivant : … » hors playlist (bouton **Annuler**), et il prend l'antenne à la fin du clip courant, sans trou. À l'arrêt, en pause ou au cue, il est chargé directement.
+
+Plusieurs médias **sélectionnés** puis glissés ensemble (ou **+ Playlist** sur la sélection) sont **ajoutés à la playlist** — c'est le seul geste qui en crée une.
+
+Un média sans copie sur ce nœud est d'abord **rapatrié** (copie vérifiée par la base des médias).
 
 ## Lire un fichier en cours d'enregistrement
 
@@ -20,9 +26,11 @@ Nécessite l'image média 0.22 sur le nœud ; sans elle, le fichier se lit seule
 
 ## Serveur réseau
 
-Sous le choix de fichier, la ligne **Serveur réseau** parcourt les partages accordés au projet, un dossier à la fois. Choisir un fichier puis **Charger** (ou **+ Playlist**) le **copie d'abord** sur le stockage du nœud, dans « Copies réseau », puis le lit : on ne lit jamais l'antenne directement sur le réseau. La progression s'affiche à côté ; une copie déjà faite et identique est réutilisée.
+L'onglet **Serveur réseau** de la bibliothèque parcourt les partages accordés au projet. Un fichier de partage s'**importe dans la base des médias** (copie vérifiée sur le nœud) avant d'être lu : on ne lit jamais l'antenne sur le réseau. L'ancienne « copie réseau » faite par le player lui-même (dossier « Copies réseau ») est retirée depuis 0.39.0.
 
 ## Playlist (rundown)
+
+**Une entrée désigne le MÉDIA** (son identité dans la base des médias), pas un chemin : à son chargement, le player prend la copie présente sur son nœud, où qu'elle soit rangée. La playlist survit donc au déplacement d'un fichier et à l'import du projet sur un autre serveur. Une ligne dont le média n'a pas de copie ici affiche **rapatriement…** (la console demande la copie) ou **hors ligne** (clic : réessayer) ; l'enchaînement automatique la **saute**. Les anciennes playlists par chemin sont reprises en douceur : un fichier connu de la base devient son identité, un chemin inconnu reste un chemin.
 
 Ajouter des clips à la playlist via le bouton **+ Playlist** ou depuis le plugin **Stockage** (bouton « Ajouter à la playlist »). Navigation dans le rundown : Plgoto, Plnext, Plprev.
 
@@ -124,3 +132,14 @@ La sortie vidéo peut être publiée **bande par bande** au lieu d'attendre l'im
 
 - Les durées des clips sont sondées par ffprobe à la mise en playlist
 - Formats supportés : mp4, mkv, mov, mxf, avi, ts, m2ts, et URL http(s)
+
+## Sortie OSD
+
+Un flux vidéo **supplémentaire** (`<player>_osd`, dernier port de sortie) : la vidéo du player avec les informations **incrustées à l'image près** — nom du clip (ou titre de la fiche), temps écoulé, temps **restant** (orange ≤ 30 s, rouge ≤ 10 s, seuils réglables), TC du clip s'il en porte un, barre de progression avec points In/Out, position dans la playlist (« 3 / 12 »), clip suivant, reste de la playlist, état (lecture, pause, cue, boucle, fin), niveaux des sorties audio routées, cadre d'état coloré.
+
+- **Désactivée par défaut** ; l'interrupteur du panneau **Sortie OSD** l'active à chaud. Désactivée = **aucun** rendu et **aucun** flux (le flux est retiré, pas laissé figé).
+- Chaque élément s'affiche ou se masque, se place (X, Y en % de l'image) et se dimensionne (taille en % de la hauteur).
+- Définition : pleine, 1280×720 ou moitié. La moitié exacte est une simple copie à pas 2 ; le descripteur de port annonce la définition pleine (cf. Bugs connus).
+- **Images** : compteurs à l'image près (redessinés à chaque image) ; sinon à la seconde.
+- **Préréglages** : une mise en page s'enregistre, se rappelle sur ce player, s'applique à plusieurs players d'un coup (« À d'autres players… »), et par macro.
+- Macros : `osd_enable`, `osd_element`, `osd_res`, `osd_recall` ; seuils d'alerte dans l'arbre de paramètres ; état `osd_enabled`.

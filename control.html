@@ -123,7 +123,10 @@
             <div class="plb-mv-acts">
               <button type="button" class="btn plb-mv-add" data-i18n="plugin.player.mv_add" hidden>+ Ajouter à la playlist</button>
               <button type="button" class="btn plb-mv-thumbbtn" data-i18n="plugin.player.info_btn" hidden>Infos…</button>
-              <span class="plb-net-copy"></span>
+            </div>
+            <div class="plb-mv-next" hidden>
+              <span data-i18n="plugin.player.next_lbl">Suivant :</span> <b class="plb-mv-next-name"></b>
+              <button type="button" class="btn plb-mv-next-clear" data-i18n="plugin.player.next_clear">Annuler</button>
             </div>
             <div class="plb-mv-url">
               <input class="plb-file" data-i18n-ph="plugin.player.file_ph" placeholder="clip.mp4 · sous-dossier/clip.mp4 · http(s)://…">
@@ -187,6 +190,39 @@
           <p class="plb-rt-empty" hidden data-i18n="plugin.player.route_no_source">Aucun média chargé : les canaux source apparaîtront au chargement d'un clip.</p>
           <p class="plb-rt-help" data-i18n="plugin.player.route_help">Une ligne par sortie, une colonne par canal du clip. Un clic pose le point ; un second clic coupe la sortie. Une sortie ne reçoit qu'un canal. Les deux lignes monitoring choisissent ce qu'on entend dans le monitoring, sans toucher à l'antenne.</p>
         </dialog>
+      </div>
+
+      <!-- Sortie OSD : désactivée par défaut (aucun rendu, aucun flux) -->
+      <div class="plb-panel plb-osd-panel" data-on="0">
+        <div class="plb-panel-head"><span data-i18n="plugin.player.osd_title">Sortie OSD</span>
+          <label class="switch" data-i18n-title="plugin.player.osd_on_tip" title="Flux vidéo supplémentaire : la sortie du player avec les informations incrustées">
+            <input type="checkbox" class="plb-osd-on"><span class="slider"></span></label></div>
+        <div class="plb-osd-body">
+          <div class="plb-osd-row">
+            <label><span data-i18n="plugin.player.osd_res">Définition</span>
+              <select class="plb-osd-res">
+                <option value="full" data-i18n="plugin.player.osd_res_full">Pleine</option>
+                <option value="1280x720">1280×720</option>
+                <option value="half" data-i18n="plugin.player.osd_res_half">Moitié</option>
+              </select></label>
+            <label data-i18n-title="plugin.player.osd_frames_tip" title="Compteurs à l'image près (redessinés à chaque image)">
+              <input type="checkbox" class="plb-osd-frames"> <span data-i18n="plugin.player.osd_frames">Images</span></label>
+          </div>
+          <div class="plb-osd-row">
+            <label><span data-i18n="plugin.player.osd_warn">Orange ≤</span> <input type="number" class="plb-osd-warn" min="0" max="600" step="1"> s</label>
+            <label><span data-i18n="plugin.player.osd_alert">Rouge ≤</span> <input type="number" class="plb-osd-alert" min="0" max="600" step="1"> s</label>
+          </div>
+          <div class="plb-osd-scroll"><table class="plb-osd-els"></table></div>
+          <div class="plb-osd-row plb-osd-presets">
+            <select class="plb-osd-preset"></select>
+            <button type="button" class="btn plb-osd-p-apply" data-i18n="plugin.player.osd_preset_apply">Appliquer</button>
+            <button type="button" class="btn plb-osd-p-save" data-i18n="plugin.player.osd_preset_save">Enregistrer…</button>
+            <button type="button" class="btn plb-osd-p-del" data-i18n="plugin.player.osd_preset_del">Supprimer</button>
+            <button type="button" class="btn plb-osd-p-others" data-i18n="plugin.player.osd_preset_others">À d'autres players…</button>
+          </div>
+          <div class="plb-osd-others" hidden></div>
+        </div>
+        <div class="plb-osd-stats"></div>
       </div>
 
     </div>

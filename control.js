@@ -114,11 +114,18 @@ window.MXLPlugins["player"] = {
       try{ const d=await (await api('/library')).json(); _files=d.files||[]; _recent=d.recent||[];
         _files.forEach(f=>{ if(f.info) _finfo[f.path]=f.info; }); }catch(e){ /* volume non monté */ }
     }
+    // Entrée de playlist / média glissé : l'IDENTITÉ (base des médias) d'abord, le chemin en indice.
+    const assetTitle = a => a ? ((a.meta||{}).title || a.name || null) : null;
+    function entryOf(m){ const a=m.asset||null;
+      return {file:m.path||'', asset:a ? a.id : null, title:assetTitle(a)}; }
+    function entryFromPath(f){ const a=ml.byPath(f); return {file:f, asset:a ? a.id : null, title:assetTitle(a)}; }
     const ml = window.MediaLibrary.mount($('.plb-lib-host'), {
       vmid, T, toast, kinds:['video','audio'], view:'table',
+      // « + Playlist » n'exige pas de copie ici : l'entrée désigne le média, la ligne de playlist
+      // dit s'il faut le rapatrier (et la console le rapatrie, cf. autoFetch).
       actions:[{id:'load', label:T('plugin.player.load','Charger'), primary:true},
-               {id:'add', label:T('plugin.player.lib_add','+ Playlist')}],
-      onAction:(id, m)=>{ if(id==='load') load(m.path, true); else addToPlaylist(m.path); },
+               {id:'add', label:T('plugin.player.lib_add','+ Playlist'), needsLocal:false, multi:true}],
+      onAction:(id, m)=>{ if(id==='load') dropOne(entryOf(m)); else addEntries([entryOf(m)]); },
       current:()=>S.file||'',
       extraTabs:[{id:'recent', label:T('plugin.player.lib_tab_recent','Récents'), rows: async ()=>{
         await loadFiles();
@@ -126,16 +133,59 @@ window.MXLPlugins["player"] = {
       framePreview:(p, t, w)=>`/api/containers/${vmid}/plugin/thumb?file=${encodeURIComponent(p)}&t=${t.toFixed(3)}&w=${w}`,
       position:()=>S.position||0,
       onChanged:()=>{ _ldSig=''; renderLoaded(); },
-      hint:T('plugin.player.lib_hint','Double-clic : charger, calé sur la première image. Glisser une ligne sur la playlist : l\'y ajouter ; sur un bin : l\'y ranger.'),
+      hint:T('plugin.player.lib_hint2','Double-clic ou glisser sur le player : charger, calé sur la première image — en lecture, le média devient le suivant, l\'antenne n\'est pas coupée. Plusieurs médias sélectionnés puis glissés : ajoutés à la playlist.'),
     });
-    // Dépôt sur la playlist : ajout en fin de liste.
-    const plPanel=$('.plb-playlist-panel');
-    plPanel.addEventListener('dragover', e=>{ if(e.dataTransfer.types.includes('application/x-bobi-media')){ e.preventDefault(); plPanel.classList.add('is-drop'); } });
-    plPanel.addEventListener('dragleave', e=>{ if(!plPanel.contains(e.relatedTarget)) plPanel.classList.remove('is-drop'); });
-    plPanel.addEventListener('drop', e=>{
-      const f=e.dataTransfer.getData('application/x-bobi-media'); plPanel.classList.remove('is-drop');
-      if(f){ e.preventDefault(); addToPlaylist(f); _viewUser='playlist'; setView('playlist'); }
+    // ── GLISSER sur le player = CHARGER (règle d'antenne côté conteneur, /drop). Plusieurs médias
+    // sélectionnés et glissés ensemble = les ajouter à la playlist : le seul cas « playlist ».
+    const dropZone=$('.plb-grid');
+    const isMediaDrag = e => ['application/x-bobi-media','application/x-bobi-asset'].some(t=>e.dataTransfer.types.includes(t));
+    dropZone.addEventListener('dragover', e=>{ if(isMediaDrag(e)){ e.preventDefault(); e.dataTransfer.dropEffect='copy'; dropZone.classList.add('is-drop'); } });
+    dropZone.addEventListener('dragleave', e=>{ if(!dropZone.contains(e.relatedTarget)) dropZone.classList.remove('is-drop'); });
+    dropZone.addEventListener('drop', e=>{
+      dropZone.classList.remove('is-drop');
+      if(!isMediaDrag(e)) return;
+      e.preventDefault();
+      const dt=e.dataTransfer, f=dt.getData('application/x-bobi-media'), aid=dt.getData('application/x-bobi-asset');
+      const list = k => { try{ const l=JSON.parse(dt.getData(k)||'[]'); return Array.isArray(l) ? l : []; }catch(_){ return []; } };
+      // Sélection emportée par le composant : identités (`x-bobi-assets`) d'abord, chemins sinon.
+      const ids=list('application/x-bobi-assets'), paths=list('application/x-bobi-media-list');
+      if(ids.length>1 || (!ids.length && paths.length>1)){
+        const all=ml.assets()||[];
+        addEntries(ids.length>1 ? ids.map(id=>{ const a=all.find(x=>x.id===id)||null; return {file:(a&&a.local_path)||'', asset:id, title:assetTitle(a)}; })
+                                : paths.map(entryFromPath));
+        _viewUser='playlist'; setView('playlist'); return;
+      }
+      const a = aid ? ((ml.assets()||[]).find(x=>x.id===aid) || null) : ml.byPath(f);
+      dropOne({file:f||'', asset:aid || (a ? a.id : null), title:assetTitle(a)});
     });
+    // Rapatriement d'un média sans copie sur ce nœud (copie VÉRIFIÉE par la base des médias) ;
+    // une seule opération à la fois côté orchestrateur. Renvoie vrai quand la copie est là.
+    const sleep = ms => new Promise(r=>setTimeout(r, ms));
+    async function fetchAsset(aid){
+      const r=await fetch('/api/media/fetch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vmid, asset_id:aid})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok || d.ok===false) return {ok:false, busy:r.status===409, error:d.error||('HTTP '+r.status)};
+      for(;;){ await sleep(1500);
+        const j=await (await fetch('/api/media/scan')).json().catch(()=>({}));
+        if(j.running) continue;
+        return j.error ? {ok:false, error:j.error} : {ok:true, path:(j.result||{}).local_path}; }
+    }
+    // Glisser / « Charger » : le conteneur décide (en lecture → le suivant ; sinon chargé au cue).
+    async function dropOne(e, retried){
+      if(!e || !(e.file||e.asset)){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
+      const name = e.title || baseName(e.file) || e.asset;
+      const r=await api('/drop', e); const d=await r.json().catch(()=>({}));
+      if(r.status===409 && d.missing && e.asset && !retried){
+        toast(T('plugin.player.fetching_toast','« {n} » n\'est pas sur ce nœud : rapatriement (copie vérifiée)…').replace('{n}', name),'info');
+        const f=await fetchAsset(e.asset);
+        if(f.ok){ await sleep(1200); return dropOne(e, true); }
+        toast(f.error || T('plugin.player.offline','hors ligne'),'error'); return;
+      }
+      if(!r.ok || d.ok===false){ toast(d.error||'Erreur','error'); return; }
+      toast(d.mode==='next' ? T('plugin.player.drop_next','En lecture : « {n} » sera le suivant (l\'antenne n\'est pas coupée)').replace('{n}', name)
+                            : T('plugin.player.cued_prefix','Chargé : ')+name, 'info');
+      setTimeout(()=>{ refresh(); loadFiles(); },400);
+    }
     // ── Panneau Média | Playlist ───────────────────────────────────────────
     // Vue automatique : Playlist quand on joue depuis la playlist (pl_index ≥ 0), Média sinon. Le
     // choix de l'exploitant (clic sur le sélecteur) tient jusqu'au prochain changement de mode réel.
@@ -152,7 +202,7 @@ window.MXLPlugins["player"] = {
       setView(_viewUser || auto);
       const n=(S.playlist||[]).length; $('.plb-view-n').textContent = n ? '('+n+')' : '';
     }
-    $('.plb-mv-add').onclick=()=>{ if(S.file) addToPlaylist(S.file); };
+    $('.plb-mv-add').onclick=()=>{ if(S.file) addEntries([{file:S.file, asset:S.asset||null, title:S.title||null}]); };
     $('.plb-mv-thumbbtn').onclick=e=>{ if(e.currentTarget.dataset.aid) ml.openInfo(e.currentTarget.dataset.aid); };
     // Vignette d'un fichier HORS base (récents, adresse) : celle du volume, calculée par le player.
     function thumbUrl(f, v){ return `/api/containers/${vmid}/plugin/thumb?file=${encodeURIComponent(f)}${v?'&v='+encodeURIComponent(v):''}`; }
@@ -164,7 +214,7 @@ window.MXLPlugins["player"] = {
       const i=(asset && techInfo(asset.tech)) || _finfo[f] || (_files.find(x=>x.path===f)||{}).info;
       const lf=_files.find(x=>x.path===f);
       const sig=f+'|'+(i?1:0)+'|'+(lf?lf.thumb||1:0)+'|'+(asset?asset.id+(asset.thumb&&asset.thumb.v)+asset.updated_at:''); if(sig===_ldSig) return; _ldSig=sig;
-      $('.plb-mv-name').textContent = f ? (asset ? ((asset.meta||{}).title || asset.name) : baseName(f)) : T('plugin.player.lib_nothing','Aucun média chargé');
+      $('.plb-mv-name').textContent = f ? (asset ? ((asset.meta||{}).title || asset.name) : (S.title || baseName(f))) : T('plugin.player.lib_nothing','Aucun média chargé');
       $('.plb-mv-path').textContent = f && f.includes('/') ? f : '';
       $('.plb-mv-empty').hidden = !!f;
       $('.plb-mv-add').hidden = !f;
@@ -391,7 +441,8 @@ window.MXLPlugins["player"] = {
       const e=o-i; return (e>0)?e:d;
     }
     // modèle "propre" envoyé au backend (sans la durée, recalculée côté script)
-    function plModel(){ return (S.playlist||[]).map(it=>({file:it.file,in:it.in,out:it.out,loop:!!it.loop,pause:!!it.pause})); }
+    function plModel(){ return (S.playlist||[]).map(it=>({file:it.file, asset:it.asset||null, title:it.title||null,
+      in:it.in, out:it.out, loop:!!it.loop, pause:!!it.pause})); }
     async function savePlaylist(arr){ await api('/playlist',{files:arr}); setTimeout(refresh,200); }
 
     function renderColsPop(){
@@ -417,8 +468,10 @@ window.MXLPlugins["player"] = {
         if(i===cur) tr.classList.add('current'); if(i===plSel) tr.classList.add('sel');
         const isNext = cur>=0 && pl.length>1 && i===((cur+1)%pl.length);
         const e=effDur(it), airin=air, airout=air+e; air=airout;
+        if(it.avail==='missing') tr.classList.add('missing');
+        const nm = it.title || baseName(it.file) || it.asset || '';
         let cells=`<td class="plb-col-idx">${i+1}</td>`+
-          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file)}">${esc(baseName(it.file))}</span></td>`;
+          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file||it.asset||'')}">${esc(nm)}</span>${availTag(it)}</td>`;
         PL_COLS.forEach(c=>{ if(!v[c.key]) return;
           if(c.key==='in')   cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="in">${it.in!=null?tc(it.in).slice(0,8):'—'}</span></td>`;
           else if(c.key==='out') cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="out">${it.out!=null?tc(it.out).slice(0,8):'—'}</span></td>`;
@@ -447,6 +500,33 @@ window.MXLPlugins["player"] = {
         tbody.appendChild(tr);
       });
     }
+    // Ligne d'un média sans copie sur ce nœud : rapatriement en cours, ou hors ligne (clic = réessayer).
+    function availTag(it){
+      if(it.avail!=='missing') return '';
+      const st=it.asset ? _fetchSt[it.asset] : null;
+      if(st && (st.s==='run' || st.s==='done'))
+        return ` <span class="plb-pl-avail run">${esc(T('plugin.player.fetching','rapatriement…'))}</span>`;
+      return ` <span class="plb-pl-avail off" data-retry="${esc(it.asset||'')}" title="${esc((st&&st.err)||T('plugin.player.offline_tip','Aucune copie sur ce nœud ; clic : réessayer le rapatriement'))}">${esc(T('plugin.player.offline','hors ligne'))}</span>`;
+    }
+    // Rapatriement AUTOMATIQUE des entrées sans copie ici (et du suivant), une à la fois. Un échec
+    // reste affiché « hors ligne » sans relance en boucle ; un clic sur la ligne relance.
+    const _fetchSt={}; let _fetchBusy=false;
+    async function autoFetch(){
+      if(_fetchBusy) return;
+      const now=Date.now();
+      const miss=[...(S.playlist||[]), ...(S.queued?[S.queued]:[])].filter(x=>x && x.avail==='missing' && x.asset
+        && !(_fetchSt[x.asset] && (_fetchSt[x.asset].s==='fail' || (_fetchSt[x.asset].s==='done' && now-_fetchSt[x.asset].t<20000))));
+      if(!miss.length) return;
+      const aid=miss[0].asset; _fetchBusy=true; _fetchSt[aid]={s:'run', t:now}; renderPlaylist();
+      try{
+        const f=await fetchAsset(aid);
+        if(f.ok) _fetchSt[aid]={s:'done', t:Date.now()};     // l'index du conteneur suit en ≤ 5 s
+        else if(f.busy) delete _fetchSt[aid];                // autre opération en cours : plus tard
+        else _fetchSt[aid]={s:'fail', t:Date.now(), err:f.error};
+      } finally { _fetchBusy=false; setTimeout(refresh,300); }
+    }
+    $('.plb-pl-table').addEventListener('click', e=>{ const b=e.target.closest('[data-retry]'); if(!b) return;
+      e.stopPropagation(); delete _fetchSt[b.dataset.retry]; autoFetch(); });
     function editTc(cell, i, field){
       plEditing=true;
       const cur=S.playlist[i][field];
@@ -466,40 +546,40 @@ window.MXLPlugins["player"] = {
       inp.onkeydown=(e)=>{ if(e.key==='Enter') commit(true); else if(e.key==='Escape') commit(false); };
       inp.onblur=()=>commit(true);
     }
-    async function addToPlaylist(f){
-      if(!f){ toast('Indiquez un fichier','warning'); return; }
-      if(f.startsWith('ext:')){            // adresse saisie à la main : copie par le player (hors base)
-        const r = await (await api('/pl_add',{file:f})).json().catch(()=>({}));
-        if(r && r.ok===false){ toast(r.error||'Erreur','error'); return; }
-        toast(T('plugin.player.net_copy_then_add','Copie locale en cours, ajout à la playlist à la fin'),'info'); return;
-      }
-      const a=plModel(); a.push({file:f,in:null,out:null,loop:false,pause:false});
-      await api('/playlist',{files:a}); toast(T('plugin.player.added','Ajouté : ')+baseName(f),'info'); setTimeout(refresh,250);
+    // Ajouts REGROUPÉS : l'action « + Playlist » sur une sélection appelle onAction ligne par ligne ;
+    // un /playlist par ligne, chacun bâti sur un état pas encore relu, n'en gardait que le dernier.
+    let _addQ=[], _addT=null, _addChain=Promise.resolve();
+    function addEntries(list){
+      list=(list||[]).filter(e=>e && (e.file||e.asset));
+      if(!list.length){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
+      _addQ.push(...list); clearTimeout(_addT);
+      _addT=setTimeout(()=>{ const batch=_addQ; _addQ=[]; _addChain=_addChain.then(()=>flushAdd(batch)); }, 60);
     }
+    async function flushAdd(list){
+      const a=plModel().concat(list.map(e=>({file:e.file||'', asset:e.asset||null, title:e.title||null, in:null, out:null, loop:false, pause:false})));
+      const d=await (await api('/playlist',{files:a})).json().catch(()=>({}));
+      if(d && d.playlist) S.playlist=d.playlist;
+      toast(list.length===1 ? T('plugin.player.added','Ajouté : ')+(list[0].title||baseName(list[0].file)||list[0].asset)
+                            : T('plugin.player.added_n','{n} médias ajoutés à la playlist').replace('{n}', list.length),'info');
+      setTimeout(refresh,250);
+    }
+    function addToPlaylist(f){ return addEntries([entryFromPath(f)]); }
     // play=false => charge le clip calé sur sa 1re image, en pause (cue) ; double-clic.
     // play=true  => mise à l'antenne (lecture) ; bouton TAKE.
     async function loadClip(i, play){
       if(i==null||i<0){ toast(T('plugin.player.pick_clip','Sélectionnez un clip'),'warning'); return; }
-      await api('/plgoto',{index:i, play:!!play}); setTimeout(refresh,400);
+      const r=await api('/plgoto',{index:i, play:!!play});
+      if(r.status===409){ const it=(S.playlist||[])[i]||{};
+        toast(T('plugin.player.offline_load','« {n} » n\'est pas sur ce nœud : rapatriement en cours ou hors ligne').replace('{n}', it.title||baseName(it.file)||it.asset||''),'warning');
+        if(it.asset){ delete _fetchSt[it.asset]; autoFetch(); } return; }
+      setTimeout(refresh,400);
     }
 
     // ── actions ─────────────────────────────────────────────────────────
     // cue=true : chargé calé sur sa 1re image, en pause (geste de la bibliothèque).
-    async function load(f, cue){
-      if(!f){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
-      if(f.startsWith('ext:')){            // adresse saisie à la main : copie par le player (hors base)
-        const r = await (await api('/file',{file:f, cue:!!cue})).json().catch(()=>({}));
-        if(r && r.ok===false){ toast(r.error||'Erreur','error'); return; }
-        toast(T('plugin.player.net_copy_then_play','Copie locale en cours, lecture à la fin'),'info'); setTimeout(refresh,500); return;
-      }
-      await api('/file',{file:f, cue:!!cue});
-      toast((cue ? T('plugin.player.cued_prefix','Chargé : ') : T('plugin.player.playing_prefix','Lecture : '))+baseName(f),'info');
-      setTimeout(()=>{ refresh(); loadFiles(); },500);   // récents à jour (fiche du média chargé)
-    }
-
-    $('.plb-load').onclick = ()=> load($('.plb-file').value.trim(), true);
+    $('.plb-load').onclick = ()=> dropOne(entryFromPath($('.plb-file').value.trim()));
     $('.plb-add').onclick  = ()=> addToPlaylist($('.plb-file').value.trim());
-    $('.plb-file').onkeydown = e=>{ if(e.key==='Enter') load($('.plb-file').value.trim(), true); };
+    $('.plb-file').onkeydown = e=>{ if(e.key==='Enter') dropOne(entryFromPath($('.plb-file').value.trim())); };
 
     $('.plb-play').onclick  = async ()=>{ await api('/play',{});  refresh(); };
     $('.plb-pause').onclick = async ()=>{ await api('/pause',{}); refresh(); };
@@ -659,6 +739,109 @@ window.MXLPlugins["player"] = {
     this._onKey = onKey;
     el.addEventListener('keydown', onKey);
 
+    // ── Suivant (média glissé pendant la lecture, hors playlist) ─────────
+    function renderQueued(){
+      const q=S.queued, box=$('.plb-mv-next'); if(!box) return;
+      box.hidden=!q;
+      if(q) box.querySelector('.plb-mv-next-name').textContent = (q.title || baseName(q.file) || q.asset || '')
+        + (q.avail==='missing' ? ' — '+T('plugin.player.offline','hors ligne') : '');
+    }
+    $('.plb-mv-next-clear').onclick=async ()=>{ await api('/queue',{clear:true}); setTimeout(refresh,200); };
+
+    // ── SORTIE OSD : réglages à chaud (/osd), préréglages de mise en page (base, tous players) ──
+    const OSD_ELS=[['border','osd_el_border','Cadre d\'état'],['state','osd_el_state','État'],['title','osd_el_title','Nom du clip'],
+      ['elapsed','osd_el_elapsed','Temps écoulé'],['remaining','osd_el_remaining','Temps restant'],['tc','osd_el_tc','TC du clip'],
+      ['progress','osd_el_progress','Barre de progression'],['pl_pos','osd_el_pl_pos','Position playlist'],
+      ['next','osd_el_next','Clip suivant'],['pl_remaining','osd_el_pl_remaining','Reste de la playlist'],['levels','osd_el_levels','Niveaux audio']];
+    const osdLang = () => String(document.documentElement.lang || 'fr').slice(0,2) === 'en' ? 'en' : 'fr';
+    let _osdT=null, _osdBusy=0;
+    function osdPost(body, now){
+      _osdBusy=Date.now(); clearTimeout(_osdT);
+      _osdT=setTimeout(async ()=>{ await api('/osd', body); setTimeout(refresh,300); }, now ? 0 : 300);
+    }
+    function buildOsd(){
+      const t=$('.plb-osd-els');
+      t.innerHTML=`<tr><th></th><th></th><th>X %</th><th>Y %</th><th>${esc(T('plugin.player.osd_size','Taille %'))}</th></tr>`
+        + OSD_ELS.map(([k,key,fb])=>`<tr data-el="${k}"><td><input type="checkbox" data-f="on"></td><td>${esc(T('plugin.player.'+key,fb))}</td>`
+          + ['x','y','s'].map(f=>`<td><input type="number" data-f="${f}" min="0" max="100" step="0.5"></td>`).join('') + '</tr>').join('');
+      t.addEventListener('change', e=>{ const tr=e.target.closest('tr[data-el]'); if(!tr) return;
+        const f=e.target.dataset.f, k=tr.dataset.el;
+        const v = f==='on' ? e.target.checked : Math.max(0, Math.min(100, parseFloat(e.target.value)||0))/100;
+        osdPost({elements:{[k]:{[f]:v}}}); });
+    }
+    function renderOsd(){
+      const o=S.osd; if(!o) return;
+      const panel=$('.plb-osd-panel'); panel.dataset.on = o.enabled ? '1' : '0';
+      const set=(sel, prop, v)=>{ const n=$(sel); if(n && document.activeElement!==n && Date.now()-_osdBusy>1000) n[prop]=v; };
+      set('.plb-osd-on','checked',!!o.enabled); set('.plb-osd-res','value',o.res||'full');
+      set('.plb-osd-frames','checked',!!o.frames); set('.plb-osd-warn','value',o.warn_s); set('.plb-osd-alert','value',o.alert_s);
+      if(Date.now()-_osdBusy>1000) $$('.plb-osd-els tr[data-el]').forEach(tr=>{ const e=(o.elements||{})[tr.dataset.el]||{};
+        tr.querySelectorAll('input').forEach(inp=>{ if(document.activeElement===inp) return;
+          if(inp.dataset.f==='on') inp.checked=!!e.on; else inp.value = e[inp.dataset.f]!=null ? Math.round(e[inp.dataset.f]*1000)/10 : ''; }); });
+      const st=S.osd_stats||{}, sEl=$('.plb-osd-stats');
+      sEl.textContent = o.enabled
+        ? T('plugin.player.osd_stats','Flux {f} · {w}×{h} · {fps} img/s · {ms} ms/image · {r} redessins/s')
+            .replace('{f}', S.osd_flow||'').replace('{w}', st.width||'?').replace('{h}', st.height||'?')
+            .replace('{fps}', st.fps!=null?st.fps:'…').replace('{ms}', st.render_ms!=null?st.render_ms:'…').replace('{r}', st.redraws_s!=null?st.redraws_s:'…')
+        : T('plugin.player.osd_off_note','Désactivée : aucun rendu, aucun flux.');
+    }
+    $('.plb-osd-on').onchange=e=>osdPost({enabled:e.target.checked, lang:osdLang()}, true);
+    $('.plb-osd-res').onchange=e=>osdPost({res:e.target.value}, true);
+    $('.plb-osd-frames').onchange=e=>osdPost({frames:e.target.checked});
+    $('.plb-osd-warn').onchange=e=>osdPost({warn_s:parseFloat(e.target.value)||0});
+    $('.plb-osd-alert').onchange=e=>osdPost({alert_s:parseFloat(e.target.value)||0});
+    buildOsd();
+    // Préréglages : mécanisme générique du cœur (/api/plugins/player/presets, portée globale) — une
+    // mise en page se rappelle sur n'importe quel player, et par macro (`osd_recall`).
+    // Contenu : {kind:'osd', reglages:{'/osd': <mise en page>}} — sans `enabled` ni `lang`.
+    const PRESETS='/api/plugins/player/presets';
+    let _presets=[];
+    async function loadPresets(){
+      try{ _presets=((await (await fetch(PRESETS)).json()).presets||[]).filter(p=>(p.value||{}).kind==='osd'); }catch(e){ _presets=[]; }
+      const sel=$('.plb-osd-preset'), cur=sel.value;
+      sel.innerHTML=`<option value="">${esc(T('plugin.player.osd_preset_pick','— préréglage —'))}</option>`
+        + _presets.map(p=>`<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
+      if(_presets.some(p=>p.name===cur)) sel.value=cur;
+    }
+    const presetLayout = () => { const p=_presets.find(x=>x.name===$('.plb-osd-preset').value); return p ? ((p.value||{}).reglages||{})['/osd'] : null; };
+    $('.plb-osd-p-apply').onclick=async ()=>{ const l=presetLayout(); if(!l){ toast(T('plugin.player.osd_preset_none','Choisissez un préréglage'),'warning'); return; }
+      await api('/osd', l); toast(T('plugin.player.osd_preset_applied','Préréglage appliqué'),'info'); setTimeout(refresh,300); };
+    $('.plb-osd-p-save').onclick=async ()=>{
+      const o=S.osd; if(!o) return;
+      const name=(window.prompt(T('plugin.player.osd_preset_name','Nom du préréglage OSD :'), $('.plb-osd-preset').value||'')||'').trim();
+      if(!name) return;
+      const layout={res:o.res, warn_s:o.warn_s, alert_s:o.alert_s, frames:!!o.frames, elements:o.elements};
+      const r=await fetch(`${PRESETS}/${encodeURIComponent(name)}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({kind:'osd', reglages:{'/osd':layout}})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast(d.error||('HTTP '+r.status),'error'); return; }
+      toast(T('plugin.player.osd_preset_saved','Préréglage enregistré : ')+name,'info'); await loadPresets(); $('.plb-osd-preset').value=name;
+    };
+    $('.plb-osd-p-del').onclick=async ()=>{ const n=$('.plb-osd-preset').value; if(!n) return;
+      const r=await fetch(`${PRESETS}/${encodeURIComponent(n)}`,{method:'DELETE'});
+      if(r.ok){ toast(T('plugin.player.osd_preset_deleted','Préréglage supprimé'),'info'); loadPresets(); } };
+    // Appliquer à PLUSIEURS players : la liste des players démarrés, cochés un par un.
+    $('.plb-osd-p-others').onclick=async ()=>{
+      const box=$('.plb-osd-others');
+      if(!box.hidden){ box.hidden=true; return; }
+      if(!presetLayout()){ toast(T('plugin.player.osd_preset_none','Choisissez un préréglage'),'warning'); return; }
+      let cts=[]; try{ cts=await (await fetch('/api/containers')).json(); }catch(e){}
+      const players=(Array.isArray(cts)?cts:[]).filter(c=>{ try{ return JSON.parse(c.deploy_config||'{}').type==='player'; }catch(e){ return false; } })
+        .filter(c=>c.vmid!==vmid && c.status==='running');
+      box.innerHTML = players.length
+        ? players.map(c=>`<label><input type="checkbox" value="${c.vmid}" checked> ${esc(c.hostname||('#'+c.vmid))}</label>`).join('')
+          + `<button type="button" class="btn plb-osd-others-go">${esc(T('plugin.player.osd_apply_n','Appliquer'))}</button>`
+        : `<span class="muted">${esc(T('plugin.player.osd_no_other','Aucun autre player démarré.'))}</span>`;
+      box.hidden=false;
+      const go=box.querySelector('.plb-osd-others-go');
+      if(go) go.onclick=async ()=>{
+        const l=presetLayout(), ids=[...box.querySelectorAll('input:checked')].map(x=>+x.value); let ok=0;
+        for(const v of ids){ try{ const r=await fetch(`/api/containers/${v}/plugin/osd`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(l)}); if(r.ok) ok++; }catch(e){} }
+        toast(T('plugin.player.osd_applied_n','Préréglage appliqué à {ok} player(s) sur {n}').replace('{ok}',ok).replace('{n}',ids.length), ok===ids.length?'info':'warning');
+        box.hidden=true; };
+    };
+    loadPresets();
+
     // ── refresh /state → UI ─────────────────────────────────────────────
     async function refresh(){
       let s; try{ s = await (await api('/state')).json(); }
@@ -692,14 +875,6 @@ window.MXLPlugins["player"] = {
       $('.plb-b-speed').textContent = (s.speed||1)+'×';
       const gapEl=$('.plb-b-gap');
       if(s.video_max_gap_ms){ gapEl.hidden=false; gapEl.textContent='gap '+s.video_max_gap_ms+'ms'; } else gapEl.hidden=true;
-      // copie réseau en cours / faite / en échec
-      const cp = s.ext_copy || {}, cpEl = $('.plb-net-copy');
-      if(cpEl){
-        if(cp.state === 'copie' && cp.total) cpEl.textContent = T('plugin.player.net_copying','Copie : {p} % de {n}')
-          .replace('{p}', Math.floor(100 * cp.done / cp.total)).replace('{n}', (cp.src||'').split('/').pop());
-        else if(cp.state === 'erreur') cpEl.textContent = '⚠ ' + (cp.error || '');
-        else cpEl.textContent = '';
-      }
       renderLoaded();
       const recEl=$('.plb-b-rec');
       recEl.hidden = !s.recording_source;
@@ -743,7 +918,7 @@ window.MXLPlugins["player"] = {
       // playlist
       $('.plb-pl-auto').checked=!!s.pl_auto; $('.plb-pl-loop').checked=!!s.pl_loop;
       if(plSel<0 && s.pl_index>=0) plSel=s.pl_index;
-      renderPlaylist();
+      renderPlaylist(); autoFetch(); renderQueued(); renderOsd();
 
       // audio
       if(s.audio){
