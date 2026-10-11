@@ -1,7 +1,11 @@
 {
-  "version": "0.36.2",
+  "version": "0.37.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Bins et recherche sur n'importe quel champ (0.37.0)": [
+      "★ Colonne des bins dans l'onglet Médias : « Tous les médias », bins manuels (on y glisse un média ; « − » le retire), bins intelligents (⚡) — une recherche enregistrée, réévaluée à chaque affichage et toutes les 10 s tant qu'elle est affichée (« créés dans la dernière heure » suit l'heure).",
+      "★ « Filtres » : conditions sur n'importe quel champ de la base — nom, dates (dans les N dernières minutes / heures / jours, avant, après), origine, fiche technique (durée, définition, cadence, balayage, codecs, pistes audio, conteneur, TC), titre / description / mots-clés, champs personnalisés, copie sur tel nœud, projet ; toutes les conditions (ET) ou au moins une (OU). « Enregistrer comme bin intelligent ». Le texte libre est cherché dans le nom et les métadonnées."
+    ],
     "★ Serveur réseau → base des médias (0.36.2)": [
       "★ « Charger » ou « + Playlist » sur un fichier de serveur réseau passe par la BASE DES MÉDIAS : l'orchestrateur vérifie le fichier à la source (un fichier illisible est refusé AVANT la copie, avec la raison — ex. « moov atom not found » d'un enregistrement interrompu), le copie sur le nœud du player, vérifie l'empreinte de la copie, l'enregistre ; la source reste suivie comme copie « partage ». Déjà importé : rien n'est recopié.",
       "En naviguant dans un serveur réseau, un fichier déjà importé porte la mention « dans la base ».",

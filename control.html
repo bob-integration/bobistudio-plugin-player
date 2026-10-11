@@ -197,8 +197,20 @@
         <button type="button" role="tab" class="plb-lib-tab" data-tab="url" data-i18n="plugin.player.lib_tab_url">Adresse</button>
       </div>
       <input class="plb-lib-search" type="search" data-i18n-ph="plugin.player.lib_filter" placeholder="Filtrer par nom ou dossier…">
+      <button type="button" class="btn plb-lib-filters-btn" aria-expanded="false" data-i18n="plugin.player.flt_btn">Filtres</button>
       <span class="plb-lib-count"></span>
       <button type="button" class="btn plb-lib-refresh" data-i18n-title="plugin.player.refresh_tip" title="Rafraîchir la liste">↻</button>
+    </div>
+    <!-- Recherche sur n'importe quel champ ; enregistrable comme bin intelligent -->
+    <div class="plb-lib-filters" hidden>
+      <div class="plb-flt-rows"></div>
+      <div class="plb-flt-acts">
+        <button type="button" class="btn plb-flt-add" data-i18n="plugin.player.flt_add">+ Condition</button>
+        <label class="plb-flt-mode"><input type="checkbox" class="plb-flt-any"> <span data-i18n="plugin.player.flt_any">au moins une condition (OU)</span></label>
+        <span class="plb-th-sp"></span>
+        <button type="button" class="btn plb-flt-clear" data-i18n="plugin.player.flt_clear">Effacer</button>
+        <button type="button" class="btn btn-green plb-flt-save" data-i18n="plugin.player.flt_save">Enregistrer comme bin intelligent…</button>
+      </div>
     </div>
     <div class="plb-lib-crumbs" hidden></div>
     <div class="plb-lib-url" hidden>
@@ -206,6 +218,12 @@
       <button type="button" class="plb-load btn" data-i18n="plugin.player.load">Charger</button>
       <button type="button" class="plb-add btn" data-i18n="plugin.player.lib_add">+ Playlist</button>
     </div>
+    <div class="plb-lib-body">
+    <!-- Bins de la base : manuels (on y glisse des médias) et intelligents (recherche réévaluée) -->
+    <aside class="plb-lib-bins">
+      <div class="plb-bins-list"></div>
+      <button type="button" class="btn plb-bin-new" data-i18n="plugin.player.bin_new">+ Bin</button>
+    </aside>
     <div class="plb-lib-scroll">
       <table class="plb-lib-table">
         <thead><tr>
@@ -219,7 +237,8 @@
         <tbody></tbody>
       </table>
     </div>
-    <p class="plb-lib-hint" data-i18n="plugin.player.lib_hint">Double-clic : charger, calé sur la première image. Glisser une ligne sur la playlist : l'y ajouter.</p>
+    </div>
+    <p class="plb-lib-hint" data-i18n="plugin.player.lib_hint">Double-clic : charger, calé sur la première image. Glisser une ligne sur la playlist : l'y ajouter ; sur un bin : l'y ranger.</p>
   </div>
 
   <!-- Fiche d'un média de la base : infos, métadonnées, emplacements, vignette -->

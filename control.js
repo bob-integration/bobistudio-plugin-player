@@ -102,7 +102,7 @@ window.MXLPlugins["player"] = {
     // on y parcourt les médias sans savoir où ils sont ; `local_path` dit s'il y a une copie que CE
     // player voit (son nœud, le dossier de son projet). Les autres onglets restent des fichiers.
     let lib = { tab:'local', files:[], recent:[], info:{}, net:{path:'', dirs:[], files:[]}, q:'',
-                assets:[], byPath:{}, regOk:true };
+                assets:[], byPath:{}, regOk:true, bins:[], bin:null, filters:[], any:false, sf:null };
     // Fiche technique de la base → forme des fiches du player (fmtFmt / fmtAudio).
     function techInfo(t){ if(!t) return null; const v=t.video||{};
       return {duration:t.duration||0, width:v.width||0, height:v.height||0, fps:v.fps||0, scan:v.scan||'',
@@ -186,7 +186,7 @@ window.MXLPlugins["player"] = {
           <td class="plb-lib-mono">${i ? esc(fmtFmt(i)) : ''}</td>
           <td class="plb-lib-mono">${i ? esc(fmtAudio(i)) : ''}</td>
           <td class="plb-lib-mono">${where}</td>
-          <td><span class="plb-lib-acts">${a ? `<button type="button" class="btn" data-act="info">${esc(T('plugin.player.info_btn','Infos…'))}</button>` : ''}<button type="button" class="btn" data-act="load"${canLoad?'':' disabled title="'+esc(T('plugin.player.lib_no_local','Pas de copie sur ce nœud'))+'"'}>${esc(T('plugin.player.load','Charger'))}</button><button type="button" class="btn" data-act="add"${canLoad?'':' disabled'}>${esc(T('plugin.player.lib_add','+ Playlist'))}</button></span></td>
+          <td><span class="plb-lib-acts">${a && lib.tab==='local' && lib.bin && !(lib.bins.find(b=>b.id===lib.bin)||{}).smart ? `<button type="button" class="btn" data-act="unbin" title="${esc(T('plugin.player.bin_remove','Retirer du bin'))}">−</button>` : ''}${a ? `<button type="button" class="btn" data-act="info">${esc(T('plugin.player.info_btn','Infos…'))}</button>` : ''}<button type="button" class="btn" data-act="load"${canLoad?'':' disabled title="'+esc(T('plugin.player.lib_no_local','Pas de copie sur ce nœud'))+'"'}>${esc(T('plugin.player.load','Charger'))}</button><button type="button" class="btn" data-act="add"${canLoad?'':' disabled'}>${esc(T('plugin.player.lib_add','+ Playlist'))}</button></span></td>
         </tr>`;
       }).join('');
       libProbe(shown);
@@ -214,16 +214,171 @@ window.MXLPlugins["player"] = {
       }catch(e){ /* volume non monté / plugin down */ }
       await loadAssets();
       libRender();
+      loadBins();
     }
+    function libQuery(){
+      const conds = lib.filters.filter(f=>f.field && f.op).map(f=>({field:f.field, op:f.op, value:f.value}));
+      return {q: lib.q || '', [lib.any ? 'any' : 'all']: conds};
+    }
+    // La bibliothèque de la base : le BIN sélectionné (réévalué côté serveur), ou toute la base,
+    // filtrés par le texte libre et les conditions. `byPath` (copies que ce player voit) est tenu
+    // sur TOUTE la base : la vue Média et les récents en ont besoin quel que soit le filtre.
     async function loadAssets(){
+      const post = (url, body)=>fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
       try{
-        const r = await fetch(`/api/media/assets?vmid=${vmid}`);
-        if(!r.ok) throw new Error('HTTP '+r.status);
-        const d = await r.json();
-        lib.assets = d.assets||[]; lib.regOk = true;
-        lib.byPath = {}; lib.assets.forEach(a=>{ if(a.local_path) lib.byPath[a.local_path]=a; });
+        const q = libQuery();
+        const r = lib.bin ? await post(`/api/media/bins/${lib.bin}/assets`, {vmid, query:q})
+                          : await post('/api/media/search', {vmid, query:q});
+        if(!r.ok){ const d=await r.json().catch(()=>({})); if(d.error) toast(d.error,'error'); throw new Error('HTTP '+r.status); }
+        lib.assets = (await r.json()).assets||[]; lib.regOk = true;
+        const all = (lib.bin || q.q || (q.all||q.any||[]).length)
+          ? ((await (await fetch(`/api/media/assets?vmid=${vmid}`)).json()).assets||[]) : lib.assets;
+        lib.byPath = {}; all.forEach(a=>{ if(a.local_path) lib.byPath[a.local_path]=a; });
       }catch(e){ lib.regOk = false; }
     }
+    // ── Bins ──
+    async function loadBins(){
+      try{ lib.bins = ((await (await fetch('/api/media/bins')).json()).bins)||[]; }catch(e){ lib.bins=[]; }
+      renderBins();
+    }
+    function renderBins(){
+      const box=$('.plb-bins-list');
+      const kids=pid=>lib.bins.filter(b=>(b.parent_id||null)===pid);
+      const item=(b, depth)=>`<button type="button" class="plb-bin${lib.bin===b.id?' on':''}${depth?' plb-bin-sub':''}" data-bin="${b.id}" data-smart="${b.smart?1:''}" title="${esc(b.name)}">
+          <span aria-hidden="true">${b.smart?'⚡':'▤'}</span><span>${esc(b.name)}</span><span class="n">${b.count==null?'':b.count}</span>
+          <span class="del" data-del="${b.id}" role="button" aria-label="${esc(T('plugin.player.flt_clear','Effacer'))}">×</span></button>`
+          + kids(b.id).map(k=>item(k, depth+1)).join('');
+      box.innerHTML = `<button type="button" class="plb-bin${lib.bin===null?' on':''}" data-bin=""><span aria-hidden="true">◎</span><span>${esc(T('plugin.player.bin_all','Tous les médias'))}</span></button>`
+        + kids(null).map(b=>item(b,0)).join('');
+    }
+    // Petit champ de saisie à la place d'un bouton (pas de prompt() natif) : Entrée valide, Échap annule.
+    function askName(btn, ph){
+      return new Promise(res=>{
+        const inp=document.createElement('input'); inp.placeholder=ph; inp.className='plb-ask';
+        btn.hidden=true; btn.after(inp); inp.focus();
+        const done=v=>{ inp.remove(); btn.hidden=false; res(v); };
+        inp.onkeydown=e=>{ if(e.key==='Enter') done(inp.value.trim()||null); else if(e.key==='Escape') done(null); };
+        inp.onblur=()=>done(inp.value.trim()||null);
+      });
+    }
+    $('.plb-bins-list').onclick=async e=>{
+      const del=e.target.closest('[data-del]');
+      if(del){
+        e.stopPropagation();
+        const b=lib.bins.find(x=>x.id===+del.dataset.del); if(!b) return;
+        const okc = window.mxlConfirm ? await window.mxlConfirm({message:T('plugin.player.bin_del_confirm','Supprimer le bin « {n} » ? Les médias qu\'il contient ne sont pas supprimés.').replace('{n}', b.name)}) : false;
+        if(!okc || !await regCall('DELETE', '/api/media/bins/'+b.id)) return;
+        if(lib.bin===b.id) lib.bin=null;
+        await loadBins(); await loadAssets(); libRender(); return;
+      }
+      const it=e.target.closest('.plb-bin'); if(!it) return;
+      lib.bin = it.dataset.bin ? +it.dataset.bin : null;
+      renderBins(); await loadAssets(); libRender(); armBinTimer();
+    };
+    $('.plb-bin-new').onclick=async e=>{
+      const name=await askName(e.currentTarget, T('plugin.player.bin_new_name','Nom du nouveau bin')); if(!name) return;
+      const cur=lib.bins.find(b=>b.id===lib.bin);
+      if(await regCall('POST','/api/media/bins',{name, parent_id: cur && !cur.smart ? cur.id : null})) loadBins();
+    };
+    // Glisser un média sur un bin MANUEL : il y est rangé.
+    const binsBox=$('.plb-bins-list');
+    binsBox.addEventListener('dragover', e=>{
+      const it=e.target.closest('.plb-bin'); if(!it || !it.dataset.bin || !e.dataTransfer.types.includes('application/x-bobi-asset')) return;
+      e.preventDefault(); binsBox.querySelectorAll('.is-drop').forEach(x=>x.classList.remove('is-drop')); it.classList.add('is-drop');
+    });
+    binsBox.addEventListener('dragleave', e=>{ const it=e.target.closest('.plb-bin'); if(it && !it.contains(e.relatedTarget)) it.classList.remove('is-drop'); });
+    binsBox.addEventListener('drop', async e=>{
+      const it=e.target.closest('.plb-bin'); binsBox.querySelectorAll('.is-drop').forEach(x=>x.classList.remove('is-drop'));
+      const aid=e.dataTransfer.getData('application/x-bobi-asset'); if(!it || !it.dataset.bin || !aid) return;
+      e.preventDefault();
+      if(it.dataset.smart){ toast(T('plugin.player.bin_smart_drop','Bin intelligent : son contenu vient de sa recherche'),'warning'); return; }
+      const b=lib.bins.find(x=>x.id===+it.dataset.bin);
+      if(await regCall('POST', `/api/media/bins/${it.dataset.bin}/items`, {asset_ids:[aid]})){
+        toast(T('plugin.player.bin_added','{n} média(s) rangé(s) dans « {b} »').replace('{n}',1).replace('{b}', b?b.name:''),'info');
+        loadBins();
+      }
+    });
+    // Un bin INTELLIGENT affiché se réévalue toutes les 10 s : « créés dans la dernière heure » suit l'heure.
+    let _binTimer=null;
+    function armBinTimer(){
+      clearInterval(_binTimer); _binTimer=null;
+      const b=lib.bins.find(x=>x.id===lib.bin);
+      if(b && b.smart) _binTimer=setInterval(async ()=>{ if(lib.tab!=='local') return; await loadAssets(); libRender(); }, 10000);
+    }
+    // ── Filtres : n'importe quel champ de la base ──
+    const SF_DEF = {created_at:'date', updated_at:'date'};
+    async function loadSearchFields(){
+      if(lib.sf) return lib.sf;
+      try{ lib.sf = await (await fetch('/api/media/search_fields')).json(); }catch(e){ lib.sf = {fields:[], nodes:[], projects:[]}; }
+      return lib.sf;
+    }
+    function fieldLabel(f){ return f.custom ? (f.label||f.key) : T('plugin.player.sf.'+f.key, f.key); }
+    function valueInput(f, c){
+      const v=c.value;
+      if(['empty','not_empty','is_true','is_false'].includes(c.op)) return '';
+      if(c.op==='within' || c.op==='not_within'){
+        const o=(v && typeof v==='object') ? v : {n:1, unit:'hours'};
+        return `<input class="v" type="number" min="0" step="1" data-part="n" value="${esc(o.n)}"><select data-part="unit">${['minutes','hours','days'].map(u=>`<option value="${u}"${o.unit===u?' selected':''}>${esc(T('plugin.player.unit.'+u,u))}</option>`).join('')}</select>`;
+      }
+      if(f.type==='node') return `<select data-part="v">${(lib.sf.nodes||[]).map(n=>`<option value="${n.id}"${+v===n.id?' selected':''}>${esc(n.name)}</option>`).join('')}</select>`;
+      if(f.type==='project') return `<select data-part="v">${(lib.sf.projects||[]).map(n=>`<option value="${n.id}"${+v===n.id?' selected':''}>${esc(n.name)}</option>`).join('')}</select>`;
+      if(f.type==='enum' && (f.options||[]).length) return `<select data-part="v">${f.options.map(o=>`<option${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+      const ty = f.type==='number' ? 'number' : f.type==='date' ? 'date' : 'text';
+      return `<input class="v" type="${ty}" data-part="v" value="${esc(v==null?'':v)}">`;
+    }
+    function renderFilters(){
+      const box=$('.plb-flt-rows'), fl=lib.sf.fields||[];
+      if(!lib.filters.length){ box.innerHTML=`<span class="plb-flt-none">${esc(T('plugin.player.flt_none','Ajoutez une condition pour filtrer.'))}</span>`; return; }
+      box.innerHTML = lib.filters.map((c,k)=>{
+        const f=fl.find(x=>x.key===c.field)||fl[0];
+        return `<div class="plb-flt-row" data-k="${k}">
+          <select data-part="field">${fl.map(x=>`<option value="${esc(x.key)}"${x.key===f.key?' selected':''}>${esc(fieldLabel(x))}</option>`).join('')}</select>
+          <select data-part="op">${f.ops.map(o=>`<option value="${o}"${o===c.op?' selected':''}>${esc(T('plugin.player.op.'+o,o))}</option>`).join('')}</select>
+          ${valueInput(f, c)}
+          <button type="button" class="btn x" data-part="del" aria-label="${esc(T('plugin.player.flt_clear','Effacer'))}">×</button></div>`;
+      }).join('');
+    }
+    let _fltT=null;
+    function filtersChanged(){ clearTimeout(_fltT); _fltT=setTimeout(async ()=>{ await loadAssets(); libRender(); }, 350);
+      $('.plb-lib-filters-btn').classList.toggle('on', lib.filters.length>0); }
+    $('.plb-lib-filters-btn').onclick=async e=>{
+      const box=$('.plb-lib-filters'); box.hidden=!box.hidden; e.currentTarget.setAttribute('aria-expanded', !box.hidden);
+      if(!box.hidden){ await loadSearchFields(); renderFilters(); }
+    };
+    $('.plb-flt-add').onclick=async ()=>{
+      await loadSearchFields();
+      const f=(lib.sf.fields||[]).find(x=>x.key==='created_at') || (lib.sf.fields||[])[0]; if(!f) return;
+      lib.filters.push({field:f.key, op:f.ops[0], value: f.ops[0]==='within' ? {n:1, unit:'hours'} : ''});
+      renderFilters(); filtersChanged();
+    };
+    $('.plb-flt-rows').addEventListener('change', e=>{
+      const row=e.target.closest('.plb-flt-row'); if(!row) return;
+      const c=lib.filters[+row.dataset.k], part=e.target.dataset.part, fl=lib.sf.fields||[];
+      if(part==='field'){ const f=fl.find(x=>x.key===e.target.value); c.field=f.key; c.op=f.ops[0]; c.value= c.op==='within'?{n:1,unit:'hours'}:''; renderFilters(); }
+      else if(part==='op'){ c.op=e.target.value; if((c.op==='within'||c.op==='not_within') && typeof c.value!=='object') c.value={n:1,unit:'hours'};
+        else if(!(c.op==='within'||c.op==='not_within') && typeof c.value==='object') c.value=''; renderFilters(); }
+      else if(part==='n' || part==='unit'){ c.value=Object.assign({n:1,unit:'hours'}, c.value||{}, {[part]: part==='n' ? +e.target.value : e.target.value}); }
+      else if(part==='v'){ c.value=e.target.value; }
+      filtersChanged();
+    });
+    $('.plb-flt-rows').addEventListener('input', e=>{
+      if(e.target.dataset.part!=='v' || e.target.tagName!=='INPUT') return;
+      const row=e.target.closest('.plb-flt-row'); lib.filters[+row.dataset.k].value=e.target.value; filtersChanged();
+    });
+    $('.plb-flt-rows').addEventListener('click', e=>{
+      if(e.target.dataset.part!=='del') return;
+      const row=e.target.closest('.plb-flt-row'); lib.filters.splice(+row.dataset.k,1); renderFilters(); filtersChanged();
+    });
+    $('.plb-flt-any').onchange=e=>{ lib.any=e.target.checked; filtersChanged(); };
+    $('.plb-flt-clear').onclick=()=>{ lib.filters=[]; lib.any=false; $('.plb-flt-any').checked=false; renderFilters(); filtersChanged(); };
+    $('.plb-flt-save').onclick=async e=>{
+      if(!lib.filters.length && !lib.q){ toast(T('plugin.player.flt_none','Ajoutez une condition pour filtrer.'),'warning'); return; }
+      const name=await askName(e.currentTarget, T('plugin.player.flt_save_name','Nom du bin intelligent')); if(!name) return;
+      const r=await regCall('POST','/api/media/bins',{name, query: libQuery()});
+      if(!r) return;
+      lib.filters=[]; lib.q=''; $('.plb-lib-search').value=''; lib.bin=r.id;
+      $('.plb-lib-filters').hidden=true; filtersChanged(); await loadBins(); armBinTimer();
+    };
     async function loadNet(path){
       try{
         const d = await (await api('/browse?path=' + encodeURIComponent(path||''))).json();
@@ -249,11 +404,17 @@ window.MXLPlugins["player"] = {
       $('.plb-lib-search').hidden = t==='url';
       $('.plb-lib-count').hidden = t==='url';
       $('.plb-lib-c-where').textContent = t==='local' ? T('plugin.player.lib_col_where','Copie locale') : T('plugin.player.lib_col_size','Taille');
+      $('.plb-lib-body').classList.toggle('no-bins', t!=='local');
+      $('.plb-lib-filters-btn').hidden = t!=='local';
+      if(t!=='local') $('.plb-lib-filters').hidden = true;
       if(t==='net' && !lib.net.dirs.length && !lib.net.files.length) loadNet(lib.net.path);
       else libRender();
     }
     $$('.plb-lib-tab').forEach(b=> b.onclick=()=>libTab(b.dataset.tab));
-    $('.plb-lib-search').oninput = e=>{ lib.q=e.target.value.trim().toLowerCase(); libRender(); };
+    let _qT=null;
+    $('.plb-lib-search').oninput = e=>{ lib.q=e.target.value.trim().toLowerCase();
+      if(lib.tab==='local'){ clearTimeout(_qT); _qT=setTimeout(async ()=>{ await loadAssets(); libRender(); }, 300); }
+      else libRender(); };
     $('.plb-lib-refresh').onclick = ()=>{ lib.tab==='net' ? loadNet(lib.net.path) : loadFiles(); };
     const libBody=$('.plb-lib-table tbody');
     libBody.onclick = e=>{
@@ -262,13 +423,16 @@ window.MXLPlugins["player"] = {
       const b=e.target.closest('[data-act]'), tr=e.target.closest('.plb-lib-row'); if(!b||!tr) return;
       if(b.dataset.act==='load') load(tr.dataset.path, true);
       else if(b.dataset.act==='info') openInfo(tr.dataset.aid);
+      else if(b.dataset.act==='unbin'){ regCall('POST', `/api/media/bins/${lib.bin}/items`, {asset_ids:[tr.dataset.aid], on:false})
+        .then(async r=>{ if(r){ await loadAssets(); libRender(); loadBins(); } }); }
       else addToPlaylist(tr.dataset.path);
     };
     libBody.ondblclick = e=>{ const tr=e.target.closest('.plb-lib-row'); if(tr && tr.dataset.path) load(tr.dataset.path, true); };
     libBody.addEventListener('dragstart', e=>{
       const tr=e.target.closest('.plb-lib-row'); if(!tr) return;
-      e.dataTransfer.setData('application/x-bobi-media', tr.dataset.path);
-      e.dataTransfer.setData('text/plain', tr.dataset.path);
+      if(tr.dataset.path) e.dataTransfer.setData('application/x-bobi-media', tr.dataset.path);
+      if(tr.dataset.aid) e.dataTransfer.setData('application/x-bobi-asset', tr.dataset.aid);
+      e.dataTransfer.setData('text/plain', tr.dataset.path || tr.dataset.aid);
       e.dataTransfer.effectAllowed='copy';
     });
     // Dépôt sur la playlist : ajout en fin de liste.
@@ -1120,7 +1284,7 @@ window.MXLPlugins["player"] = {
     buildMeters();
     loadFiles();
     refresh();
-    this._cleanup = ()=>{ clearTimeout(_timer); clearInterval(_vu);
+    this._cleanup = ()=>{ clearTimeout(_timer); clearInterval(_vu); clearInterval(_binTimer);
       if(_tcRaf){ cancelAnimationFrame(_tcRaf); _tcRaf=null; }
       el.removeEventListener('keydown', onKey);
       if(this._onDocClick) document.removeEventListener('click', this._onDocClick); };
