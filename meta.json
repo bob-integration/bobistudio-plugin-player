@@ -1,7 +1,14 @@
 {
-  "version": "0.26.2",
+  "version": "0.27.0",
   "date": "2026-10-11",
   "changes": {
+    "Moteur natif SEUL : retrait du moteur Python (0.27.0)": [
+      "★ Le moteur Python historique est RETIRÉ, avec le réglage `engine` : l'élément bobiplayout porte toute la sortie. Il n'apportait aucune fonction que l'élément n'ait pas, et tenait ~1 s d'image à chaque changement de clip (~165 ms à chaque boucle) ; l'image en pause y sortait aussi deux fois à la reprise. Script : 2333 → ~1500 lignes.",
+      "⚠ Exige l'image bobi-media ≥ 0.21 sur le nœud. Sans l'élément, le player NE DÉMARRE PAS et le journal le dit — au lieu de l'ancien repli silencieux sur le moteur Python. Une config qui porte encore `engine=python` est signalée et ignorée.",
+      "Mode tranche : le flowDef vidéo annonce de nouveau `slice_height` quand `slice_mode` est actif (le moteur natif l'omettait). La trame étant déjà décodée en entier, toutes ses tranches sont validées d'un coup.",
+      "Le gestionnaire SIGBUS est retiré : il ne servait qu'aux écrivains Python. Sous l'élément natif, il aurait transformé une faute de mapping en boucle infinie au lieu d'un redémarrage du script par l'agent.",
+      "Connu, inchangé : un média AUDIO SEUL (mp3, wav…) sort en silence — l'horloge de présentation s'ancre sur la première image. Le moteur Python avait la même limite."
+    ],
     "Moteur natif : UHD — file bornée en octets, conversion multi-fils (0.26.2)": [
       "File de trames de l'élément bornée en OCTETS (128 Mo, plancher 6 trames) : 25 trames UHD pesaient 415 Mo par tête, et un player UHD atteignait sa limite de 2 Go.",
       "Conversion et mise à l'échelle sur plusieurs fils (cœurs du conteneur − 1, un cœur laissé à la grille), pour les deux moteurs : à un seul fil, l'UHD plafonnait à 31 images neuves/s (DNxHR HQX) et 22/s pour un 1080p remonté en UHD ; mesuré ensuite 49-50/s.",

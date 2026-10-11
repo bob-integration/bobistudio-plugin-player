@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.26.2",
+  "version": "0.27.0",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -49,8 +49,7 @@
       ],
       "magazine": 8,
       "page": 801
-    },
-    "engine": "python"
+    }
   },
   "media_volume": true,
   "resources": {
@@ -384,24 +383,6 @@
     }
   ],
   "config_schema": [
-    {
-      "key": "engine",
-      "type": "select",
-      "label": "Moteur de sortie",
-      "help": "« Python » (défaut) : le moteur historique, une boucle Python. « Natif » : l'élément GStreamer bobiplayout (Rust) de l'image média ≥ 0.21 — cadence tenue sans le GIL, boucle et enchaînement de playlist SANS trame tenue (la tête suivante est préparée pendant que l'active joue). Si l'élément est absent de l'image, le player retombe sur le moteur Python et le journal le dit.",
-      "options": [
-        {
-          "value": "python",
-          "label": "Python (historique)"
-        },
-        {
-          "value": "native",
-          "label": "Natif (bobiplayout)"
-        }
-      ],
-      "default": "python",
-      "scope": "system"
-    },
     {
       "key": "audio_route",
       "type": "text",
