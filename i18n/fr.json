@@ -82,5 +82,11 @@
   "type.player.wire.produces.2": "TC clip",
   "type.player.wire.produces.3": "TC antenne",
   "plugin.player.route_tip": "Canal source envoyé sur cette sortie (P1 = piste 1)",
-  "plugin.player.route_absent": "(absent)"
+  "plugin.player.route_absent": "(absent)",
+  "plugin.player.chase_live": "DIRECT",
+  "plugin.player.chase_live_tip": "Fichier en cours d'enregistrement : reprendre la lecture 3 s derrière ce qui est écrit",
+  "plugin.player.recording_file": "en cours d'enregistrement",
+  "plugin.player.rec_stalled": "● REC — plus de données",
+  "plugin.player.rec_behind": "● REC −{s} s",
+  "plugin.player.rec_tip": "Fichier en cours d'enregistrement : retard sur ce qui est déjà écrit"
 }

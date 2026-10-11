@@ -219,3 +219,7 @@
 
 /* ── Monitor dédié — s'affiche dans .plb-preview-body ──────────────────────── */
 .plb-ded-panel { padding: 10px; }
+
+/* Lecture en différé d'un fichier en cours d'enregistrement */
+.plb-b-rec { color: var(--status-stopped-fg); font-weight: 600; }
+.plb-b-rec.plb-b-rec-stalled { color: var(--status-warning-fg, var(--text-muted)); }

@@ -6,6 +6,16 @@ Player broadcast : lit un fichier ou une playlist depuis `/mnt/media` et le prod
 
 Depuis **Médias → Player** : choisir un fichier dans la liste ou saisir un chemin, puis cliquer **Charger**. Le player démarre la lecture immédiatement.
 
+## Lire un fichier en cours d'enregistrement
+
+Un fichier écrit par un recorder en mode **Lisible pendant l'enregistrement** (MOV ou MXF) se charge comme un autre ; il est marqué **●** dans la liste. Le player le lit en différé : arrivé au bout de ce qui est écrit, il attend la suite au lieu de s'arrêter. Le badge **● REC −x s** donne le retard sur l'enregistrement.
+
+- **DIRECT** (ou **⏭ Fin**) reprend la lecture 3 s derrière ce qui est écrit (action de macro `chase_live`, option `behind`).
+- Seek, pause, vitesse, marques : comme sur un fichier clos, dans la partie déjà écrite.
+- Quand le recorder clôt le fichier, sa fin devient une fin de clip normale (action de fin habituelle). Si le recorder s'arrête sans clore (panne), la lecture se termine après 15 s sans données (« ● REC — plus de données »).
+
+Nécessite l'image média 0.22 sur le nœud ; sans elle, le fichier se lit seulement jusqu'à ce qui était écrit au chargement (un avertissement le dit).
+
 ## Playlist (rundown)
 
 Ajouter des clips à la playlist via le bouton **+ Playlist** ou depuis le plugin **Stockage** (bouton « Ajouter à la playlist »). Navigation dans le rundown : Plgoto, Plnext, Plprev.

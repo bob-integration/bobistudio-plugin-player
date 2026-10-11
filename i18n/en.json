@@ -82,5 +82,11 @@
   "type.player.wire.produces.2": "Clip TC",
   "type.player.wire.produces.3": "On-air TC",
   "plugin.player.route_tip": "Source channel sent to this output (P1 = track 1)",
-  "plugin.player.route_absent": "(absent)"
+  "plugin.player.route_absent": "(absent)",
+  "plugin.player.chase_live": "LIVE",
+  "plugin.player.chase_live_tip": "File being recorded: resume playback 3 s behind what has been written",
+  "plugin.player.recording_file": "being recorded",
+  "plugin.player.rec_stalled": "● REC — no more data",
+  "plugin.player.rec_behind": "● REC −{s} s",
+  "plugin.player.rec_tip": "File being recorded: delay behind what has already been written"
 }

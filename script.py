@@ -337,16 +337,24 @@ MEDIA_EXTS = (".mxf", ".mov", ".mp4", ".mkv", ".avi", ".ts", ".mts", ".m2ts", ".
               ".mp3", ".wav", ".aac", ".flac", ".m4a", ".ogg")
 
 def _list_files():
-    """Liste les fichiers média sous MEDIA_ROOT (récursif), chemins relatifs + taille."""
+    """Liste les fichiers média sous MEDIA_ROOT (récursif), chemins relatifs + taille.
+    `recording` : fichier en cours d'enregistrement, lisible en différé (cf. _growing_info)."""
     out = []
     try:
         for root, _dirs, files in os.walk(MEDIA_ROOT):
+            names = set(files)
             for fn in sorted(files):
                 if fn.lower().endswith(MEDIA_EXTS):
                     full = os.path.join(root, fn)
                     try: size = os.path.getsize(full)
                     except Exception: size = 0
-                    out.append({{"path": os.path.relpath(full, MEDIA_ROOT), "size": size}})
+                    e = {{"path": os.path.relpath(full, MEDIA_ROOT), "size": size}}
+                    if fn + ".xml" in names:
+                        g = _growing_info(full)
+                        if g and g["recording"]:
+                            e["recording"] = True
+                            e["duration"] = g["duration"]
+                    out.append(e)
     except Exception:
         pass
     return out
@@ -435,13 +443,47 @@ def _resolve_path(f):
         return f
     return os.path.join(MEDIA_ROOT, f)
 
+# ─── LECTURE EN DIFFÉRÉ D'UN FICHIER EN COURS D'ENREGISTREMENT (« chase play ») ──────────────
+# Le recorder (≥ 0.20) écrit, à côté d'un fichier lisible en cours d'écriture (MOV fragmenté ou
+# MXF), un sidecar <fichier>.xml dont <status> vaut « recording » et <duration> la durée atteinte,
+# réécrit chaque seconde ; « closed » une fois le fichier finalisé. Un tel fichier se lit par
+# l'élément bobigrowsrc (image média ≥ 0.22, URI bobigrow://) : une lecture qui dépasse la fin
+# ATTEND la suite au lieu de finir, et les démuxeurs gardent leurs seeks. Quand le sidecar passe à
+# « closed », la source est prévenue (`growing` = faux) et la fin du fichier devient une vraie fin
+# de clip. Filet si le recorder meurt sans clore : 15 s sans octet neuf (`idle-timeout`).
+_GROWSRC = Gst.ElementFactory.find("bobigrowsrc") is not None
+_GROW_SCHEME = "bobigrow://"
+
+
+def _growing_info(path):
+    """{{recording, duration}} d'après le sidecar du recorder, ou None (pas de sidecar lisible)."""
+    try:
+        with open(path + ".xml", "r", encoding="utf-8") as f:
+            x = f.read(4096)
+    except OSError:
+        return None
+    import re
+    st = re.search(r"<status>\s*(\w+)\s*</status>", x)
+    du = re.search(r"<duration>\s*([0-9.]+)\s*</duration>", x)
+    return {{"recording": bool(st and st.group(1) == "recording"),
+            "duration": float(du.group(1)) if du else 0.0}}
+
+
 def _to_uri(path):
-    """Chemin local OU URL → URI GStreamer (file://… pour un chemin local)."""
+    """Chemin local OU URL → URI GStreamer (file://… pour un chemin local ; bobigrow://… pour un
+    fichier en cours d'enregistrement, cf. ci-dessus)."""
     if not path:
         return ""
     if path.startswith("http://") or path.startswith("https://") or path.startswith("file://"):
         return path
-    return Gst.filename_to_uri(path)
+    uri = Gst.filename_to_uri(path)
+    g = _growing_info(path)
+    if g and g["recording"]:
+        if _GROWSRC:
+            return _GROW_SCHEME + uri[len("file://"):]
+        log("%s est en cours d'enregistrement mais l'image n'a pas l'élément bobigrowsrc (bobi-media "
+            "≥ 0.22) : lecture limitée à ce qui est déjà écrit" % os.path.basename(path), "warning")
+    return uri
 
 
 
@@ -526,6 +568,9 @@ def _duration(path):
     with _dur_lock:
         if path in _dur_cache:
             return _dur_cache[path]
+    g = _growing_info(path) if not path.startswith(("http://", "https://")) else None
+    if g and g["recording"]:
+        return g["duration"]
     info = _probe(path)
     d = float((info or {{}}).get("duration") or 0.0)
     with _dur_lock:
@@ -534,7 +579,8 @@ def _duration(path):
 
 def _dur_cached(path):
     """Durée déjà mémorisée pour ce chemin, sans prober (0.0 si inconnue). Pour /state
-    (jamais bloquant). Le probe réel est fait en tâche de fond par _probe_playlist_durations."""
+    (jamais bloquant). Le probe réel est fait en tâche de fond par _probe_playlist_durations.
+    Un fichier en cours d'enregistrement n'est jamais mémorisé : sa durée croît (cf. _native_sync)."""
     if not path:
         return 0.0
     with _dur_lock:
@@ -558,10 +604,14 @@ def _update_source_format(f):
     src = _probe(path) if path else None
     warn = ""
     dur = 0.0
+    g = _growing_info(path) if path and not path.startswith(("http://", "https://")) else None
     if src:
         dur = float(src.get("duration") or 0.0)
-        with _dur_lock:
-            _dur_cache[path] = dur
+        if g and g["recording"]:
+            dur = g["duration"]              # pas mémorisée : elle croît
+        else:
+            with _dur_lock:
+                _dur_cache[path] = dur
         if src.get("width") and src.get("height"):
             diffs = []
             if (src["width"], src["height"]) != (WIDTH, HEIGHT):
@@ -574,6 +624,7 @@ def _update_source_format(f):
         metrics["source"] = src
         metrics["format_warning"] = warn
         metrics["duration"] = dur
+        metrics["recording_source"] = bool(g and g["recording"])
 
 
 
@@ -663,7 +714,7 @@ if str(CONFIG.get("engine") or "native").strip().lower() != "native":
     log("config engine=%s ignorée : le moteur Python est retiré depuis 0.27.0" % CONFIG.get("engine"), "warning")
 
 _nat = {{"pipe": None, "po": None, "decks": {{}}, "active": "", "armed": None, "seq": 0, "restarting": 0,
-        "eos_deck": None, "sig": None, "lock": threading.Lock()}}
+        "eos_deck": None, "eos_wait": None, "sig": None, "lock": threading.Lock()}}
 _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1,"
               "colorimetry=%s" % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN, _GST_COLORIMETRY))
 
@@ -753,7 +804,14 @@ def _native_add_deck(uri, seek, rate, stop_s):
     dec.set_property("uri", uri)
     dec.connect("deep-element-added", _cap_decoder_threads)
     info = {{"dec": dec, "bins": [], "pads": [], "video": False, "na": 0, "ready": threading.Event(),
-            "vsrc": None, "built": threading.Event()}}
+            "vsrc": None, "built": threading.Event(), "gsrc": None, "gpath": None}}
+    if uri.startswith(_GROW_SCHEME):
+        # Fichier en cours d'enregistrement : la source est gardée pour lui dire quand il est clos.
+        info["gpath"] = Gst.uri_get_location("file://" + uri[len(_GROW_SCHEME):])
+        def _src_setup(_d, src):
+            if src.get_factory() and src.get_factory().get_name() == "bobigrowsrc":
+                info["gsrc"] = src
+        dec.connect("source-setup", _src_setup)
     _nat["decks"][name] = info
 
     def _on_pad(_d, pad):
@@ -864,7 +922,9 @@ def _native_drop_others(keep):
 def _native_deck_meta(name, path, in_s, out_s, idx):
     """TC embarqué, fin du clip et durée après (décompte antenne) → l'élément."""
     tcf = _probe_tc(path)
-    d = _dur_cached(path)
+    g = _growing_info(path) if path and not path.startswith(("http://", "https://")) else None
+    # En cours d'enregistrement, la fin n'est pas connue : pas de décompte sur une fin provisoire.
+    d = 0.0 if (g and g["recording"]) else _dur_cached(path)
     end = out_s if out_s else d
     with state_lock:
         after = _antenna_after_locked(idx)
@@ -931,9 +991,15 @@ def _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri):
     with state_lock:
         state["_clip_tc"] = tcf
     po.set_property("speed", float(_norm_speed(speed)))
+    # Fin de clip ARMÉE seulement quand l'élément a montré que la nouvelle tête n'est pas finie :
+    # son `eos` peut encore porter la fin de l'ANCIENNE tête pendant un créneau, et le fil de
+    # synchronisation la prenait pour celle du clip qu'on vient de charger — action de fin
+    # déclenchée sur un clip qui joue, et en playlist un clip sauté (mesuré le 2026-10-11 : tout
+    # chargement après un clip allé au bout ; l'élément ≥ bobi-media 0.22 l'efface aussitôt).
+    _nat["eos_deck"] = name
+    _nat["eos_wait"] = name
     po.set_property("active-deck", name)
     _nat["active"] = name
-    _nat["eos_deck"] = None
     _native_drop_others({{name}})
     engine["gen"] = gen
     with metrics_lock:
@@ -1045,8 +1111,12 @@ def _native_sync():
             sent[k] = v
     arming = [False]
     last_extra_t = 0.0
+    last_grow_t = 0.0
     while True:
         time.sleep(0.01)
+        if time.time() - last_grow_t > 0.5:
+            last_grow_t = time.time()
+            _native_follow_growing()
         with state_lock:
             paused, cue, speed = state["paused"], state.get("cue"), float(state["speed"])
             ea = state["end_action"]
@@ -1107,7 +1177,10 @@ def _native_sync():
         if act and act != _nat["active"]:
             _native_on_switch(act)
         # Fin de clip SANS tête armée prête : l'action de fin classique (_handle_eof).
-        if po.get_property("eos") and _nat["active"] and _nat["eos_deck"] != _nat["active"] \
+        eos = po.get_property("eos")
+        if _nat.get("eos_wait") and _nat["eos_wait"] == _nat["active"] and not eos:
+            _nat["eos_wait"] = None; _nat["eos_deck"] = None
+        if eos and _nat["active"] and _nat["eos_deck"] != _nat["active"] \
                 and _nat["armed"] is None:
             _nat["eos_deck"] = _nat["active"]
             threading.Thread(target=_handle_eof, args=(engine["gen"],), daemon=True).start()
@@ -1123,6 +1196,29 @@ def _native_sync():
                     try: _native_arm()
                     finally: arming[0] = False
                 threading.Thread(target=_job, daemon=True).start()
+
+
+def _native_follow_growing():
+    """Têtes lisant un fichier en cours d'enregistrement : durée atteinte → métriques ; fichier clos
+    par le recorder → la source le sait, et sa fin redevient une fin de clip."""
+    active = _nat["active"]
+    for name, info in list(_nat["decks"].items()):
+        gp, gs = info.get("gpath"), info.get("gsrc")
+        if not gp:
+            continue
+        g = _growing_info(gp)
+        rec_on = bool(g and g["recording"])
+        if gs is not None and not rec_on and gs.get_property("growing"):
+            gs.set_property("growing", False)
+            log("%s : enregistrement clos, la fin du fichier est désormais la fin du clip" % os.path.basename(gp), "info")
+        if name == active:
+            with metrics_lock:
+                metrics["recording_source"] = rec_on
+                if g:
+                    metrics["duration"] = g["duration"]
+                metrics["behind_live_s"] = (round(max(0.0, g["duration"] - metrics.get("position", 0.0)), 2)
+                                            if rec_on and g else None)
+                metrics["growing_idle"] = bool(gs is not None and rec_on and not gs.get_property("growing"))
 
 
 def _native_antenna_reset():
@@ -1220,6 +1316,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
+                # Lecture en différé d'un fichier en cours d'enregistrement : `duration` croît,
+                # `behind_live_s` = retard sur ce qui est déjà écrit (conditions de macro).
+                "recording_source": m.get("recording_source", False),
+                "behind_live_s": m.get("behind_live_s"),
+                "growing_stalled": m.get("growing_idle", False),
                 "media_root": MEDIA_ROOT,
                 "log_level": LOG_LEVEL,   # lisible en condition de macro
                 "plugin_version": PLUGIN_VERSION,
@@ -1274,6 +1375,21 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["cue"] = True       # le feeder re-pause après la 1re image
             restart()
             self._reply(200, {{"ok": True}})
+        elif path == "/chase_live":
+            # Rejoindre le direct d'un fichier en cours d'enregistrement : lecture à `behind` s
+            # derrière ce qui est déjà écrit (défaut 3 s, plancher 1 s — en deçà le décodeur
+            # attendrait la suite à chaque image).
+            with state_lock:
+                f = state["file"]
+            g = _growing_info(_resolve_path(f)) if f else None
+            if not g or not g["recording"]:
+                self._reply(409, {{"ok": False, "error": "le fichier chargé n'est pas en cours d'enregistrement"}}); return
+            behind = max(1.0, float(body.get("behind") or 3.0))
+            with state_lock:
+                state["seek"] = max(0.0, g["duration"] - behind)
+                state["paused"] = False
+            restart()
+            self._reply(200, {{"ok": True, "seek": round(max(0.0, g["duration"] - behind), 2)}})
         elif path == "/file":
             with state_lock:
                 state["file"] = (body.get("file") or "").strip()

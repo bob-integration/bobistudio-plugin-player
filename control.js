@@ -102,6 +102,7 @@ window.MXLPlugins["player"] = {
         (data.files||[]).forEach(f=>{
           const o=document.createElement('option');
           o.value=f.path; o.textContent=`${f.path} (${fmtSize(f.size)})`;
+          if(f.recording) o.textContent = '● ' + o.textContent + ' — ' + T('plugin.player.recording_file','en cours d\'enregistrement');
           sel.appendChild(o);
         });
         if(cur) sel.value=cur;
@@ -339,7 +340,13 @@ window.MXLPlugins["player"] = {
     $('.plb-pause').onclick = async ()=>{ await api('/pause',{}); refresh(); };
     $('.plb-cue').onclick   = async ()=>{ await api('/cue',{});   toast('Cue','info'); setTimeout(refresh,400); };
     $('.plb-start').onclick = async ()=>{ await api('/seek',{seconds:0}); setTimeout(refresh,400); };
-    $('.plb-end').onclick   = async ()=>{ await api('/seek',{seconds:Math.max(0,(S.duration||0)-0.1)}); setTimeout(refresh,400); };
+    // Fichier en cours d'enregistrement : sa « fin » n'est qu'une fin provisoire — y aller, c'est
+    // rejoindre le direct (quelques secondes derrière ce qui est écrit), pas se poser sur le bord.
+    $('.plb-end').onclick   = async ()=>{
+      if(S.recording_source){ await api('/chase_live',{}); }
+      else { await api('/seek',{seconds:Math.max(0,(S.duration||0)-0.1)}); }
+      setTimeout(refresh,400); };
+    $('.plb-live').onclick  = async ()=>{ await api('/chase_live',{}); setTimeout(refresh,400); };
     $('.plb-stepf').onclick = async ()=>{ await api('/step',{frames:1});  setTimeout(refresh,400); };
     $('.plb-stepb').onclick = async ()=>{ await api('/step',{frames:-1}); setTimeout(refresh,400); };
     $('.plb-loop').onchange = async (e)=>{ await api('/loop',{loop:e.target.checked}); };
@@ -519,6 +526,15 @@ window.MXLPlugins["player"] = {
       $('.plb-b-speed').textContent = (s.speed||1)+'×';
       const gapEl=$('.plb-b-gap');
       if(s.video_max_gap_ms){ gapEl.hidden=false; gapEl.textContent='gap '+s.video_max_gap_ms+'ms'; } else gapEl.hidden=true;
+      const recEl=$('.plb-b-rec');
+      recEl.hidden = !s.recording_source;
+      $('.plb-live').hidden = !s.recording_source;
+      if(s.recording_source){
+        recEl.classList.toggle('plb-b-rec-stalled', !!s.growing_stalled);
+        recEl.textContent = s.growing_stalled ? T('plugin.player.rec_stalled','● REC — plus de données')
+          : (s.behind_live_s!=null ? T('plugin.player.rec_behind','● REC −{s} s').replace('{s}', Number(s.behind_live_s).toFixed(1)) : '● REC');
+        recEl.title = T('plugin.player.rec_tip','Fichier en cours d\'enregistrement : retard sur ce qui est déjà écrit');
+      }
       const warnEl=$('.plb-warn');
       if(s.format_warning){ warnEl.textContent='⚠ '+s.format_warning; warnEl.hidden=false; } else { warnEl.hidden=true; }
 

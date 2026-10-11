@@ -1,7 +1,15 @@
 {
-  "version": "0.27.0",
+  "version": "0.28.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Lecture en différé d'un fichier en cours d'enregistrement (0.28.0)": [
+      "★ Un fichier écrit par un recorder ≥ 0.20 en mode « lisible pendant l'enregistrement » (MOV fragmenté ou MXF) se relit PENDANT qu'il s'écrit : arrivé au bout de ce qui est écrit, le player attend la suite au lieu de finir. Source GStreamer `bobigrowsrc` (image média 0.22, URI bobigrow://), choisie d'après le sidecar du recorder (`<status>recording</status>`). Quand le sidecar passe à « closed », la fin du fichier redevient une fin de clip ; filet : 15 s sans octet neuf (recorder mort).",
+      "Mesuré le 2026-10-11 sur dl360-1, 1080p50, recorder et player en conteneurs réels : MOV ProRes 422, MOV proxy x264 et MXF DNxHD HQ / ProRes HQ — 50 images neuves/s, retard stable sur l'enregistrement (8 s depuis le début, 3 s après « DIRECT »), seek dans la partie écrite, fin de clip 3 s après l'arrêt du recorder, aucun créneau manqué hors chargement.",
+      "★ DIRECT (bouton, ⏭ Fin sur un fichier en cours, action de macro `chase_live` avec `behind` en secondes, défaut 3) : reprise à N s derrière ce qui est écrit. /state publie `recording_source`, `behind_live_s` (conditions de macro) et `growing_stalled` ; la durée croît au fil de l'enregistrement, et aucun décompte antenne n'est calculé sur une fin provisoire. La liste de fichiers marque ● les fichiers en cours.",
+      "★★ CORRIGÉ : charger un fichier après un clip allé au bout déclenchait aussitôt l'action de fin sur le NOUVEAU clip (indicateur `eof` vrai pendant qu'il jouait ; en playlist, un clip pouvait être sauté). L'`eos` de l'élément portait encore la fin de l'ancienne tête jusqu'au créneau suivant de la grille, et le fil de synchronisation (10 ms) passait avant. La fin n'est réarmée qu'une fois l'élément vu « pas fini » sur la nouvelle tête ; l'élément (image 0.22) l'efface en plus dès le changement de tête.",
+      "CORRIGÉ (image 0.22) : après la fin d'un clip, la position continuait d'avancer au-delà de la durée (horloge de présentation) ; elle reste sur la dernière image montrée.",
+      "Sans l'image 0.22, un fichier en cours se lit seulement jusqu'à ce qui était écrit au chargement, avec un avertissement au journal."
+    ],
     "Moteur natif SEUL : retrait du moteur Python (0.27.0)": [
       "★ Le moteur Python historique est RETIRÉ, avec le réglage `engine` : l'élément bobiplayout porte toute la sortie. Il n'apportait aucune fonction que l'élément n'ait pas, et tenait ~1 s d'image à chaque changement de clip (~165 ms à chaque boucle) ; l'image en pause y sortait aussi deux fois à la reprise. Script : 2333 → ~1500 lignes.",
       "⚠ Exige l'image bobi-media ≥ 0.21 sur le nœud. Sans l'élément, le player NE DÉMARRE PAS et le journal le dit — au lieu de l'ancien repli silencieux sur le moteur Python. Une config qui porte encore `engine=python` est signalée et ignorée.",

@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -87,6 +87,7 @@
       "/pause",
       "/cue",
       "/seek",
+      "/chase_live",
       "/loop",
       "/file",
       "/state",
@@ -343,6 +344,19 @@
           "options_endpoint": "/audio_sources"
         }
       ]
+    },
+    {
+      "id": "chase_live",
+      "label": "Rejoindre le direct (fichier en cours d'enregistrement)",
+      "endpoint": "/chase_live",
+      "params": [
+        {
+          "key": "behind",
+          "label": "Secondes derrière ce qui est écrit",
+          "type": "number",
+          "default": 3
+        }
+      ]
     }
   ],
   "state": [
@@ -379,6 +393,20 @@
       "label": "Position (s)",
       "endpoint": "/state",
       "path": "position",
+      "type": "number"
+    },
+    {
+      "id": "recording_source",
+      "label": "Lit un fichier en cours d'enregistrement",
+      "endpoint": "/state",
+      "path": "recording_source",
+      "type": "bool"
+    },
+    {
+      "id": "behind_live_s",
+      "label": "Retard sur l'enregistrement (s)",
+      "endpoint": "/state",
+      "path": "behind_live_s",
       "type": "number"
     }
   ],
