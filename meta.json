@@ -1,7 +1,11 @@
 {
-  "version": "0.37.0",
+  "version": "0.38.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Bibliothèque commune (0.38.0)": [
+      "★ La bibliothèque du player devient le composant commun (static/js/media_library.js), le même que dans Images fixes et Recorder : base des médias, bins, recherche, serveurs réseau (servis par l'orchestrateur), fiche « Infos » et choix de vignette. Le player n'y ajoute que ses actions (Charger, + Playlist), l'onglet Récents et l'aperçu rapide d'une image pour le choix de vignette.",
+      "Le champ « Adresse » (chemin ou URL libre) passe dans la vue Média."
+    ],
     "★ Bins et recherche sur n'importe quel champ (0.37.0)": [
       "★ Colonne des bins dans l'onglet Médias : « Tous les médias », bins manuels (on y glisse un média ; « − » le retire), bins intelligents (⚡) — une recherche enregistrée, réévaluée à chaque affichage et toutes les 10 s tant qu'elle est affichée (« créés dans la dernière heure » suit l'heure).",
       "★ « Filtres » : conditions sur n'importe quel champ de la base — nom, dates (dans les N dernières minutes / heures / jours, avant, après), origine, fiche technique (durée, définition, cadence, balayage, codecs, pistes audio, conteneur, TC), titre / description / mots-clés, champs personnalisés, copie sur tel nœud, projet ; toutes les conditions (ET) ou au moins une (OU). « Enregistrer comme bin intelligent ». Le texte libre est cherché dans le nom et les métadonnées."
