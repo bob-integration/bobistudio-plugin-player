@@ -899,8 +899,50 @@ if str(CONFIG.get("engine") or "native").strip().lower() != "native":
 _nat = {{"pipe": None, "po": None, "decks": {{}}, "active": "", "armed": None, "seq": 0, "restarting": 0,
         "eos_deck": None, "eos_wait": None, "sig": None, "lock": threading.Lock(), "retiring": set(),
         "removing": 0}}
+# Sortie 8 bits : la chaîne accepte AUSSI le 10/12 bits de même chroma, que l'élément réduit
+# lui-même pendant sa copie dans le grain (image média ≥ 0.25). Une source 10 bits traverse alors
+# videoconvert en transparence — il coûtait 1,3 cœur par tête en UHD 4:2:2 pour cette seule
+# réduction (mesuré le 2026-10-11). Les autres sources sont converties vers le 8 bits, cité en
+# premier. Sans l'élément qui sait réduire (image plus ancienne), on garde le seul format de sortie.
+def _vfmt_list():
+    if _BPS != 1 or not _PLAYOUT_NARROWS:
+        return _GST_VFMT
+    deep = {{"420": ("I420_10LE", "I420_12LE"), "422": ("I422_10LE", "I422_12LE"),
+             "444": ("Y444_10LE", "Y444_12LE")}}.get(CHROMA)
+    return "{{ %s }}" % ", ".join((_GST_VFMT,) + deep) if deep else _GST_VFMT
+
+
+def _playout_narrows():
+    """L'élément bobiplayout réduit-il le 10/12 bits lui-même ? (version du plugin ≥ 0.2.0)"""
+    try:
+        p = Gst.Registry.get().find_plugin("bobimxl")
+        v = tuple(int(x) for x in (p.get_version() if p else "0").split(".")[:3])
+        return v >= (0, 2, 0)
+    except Exception:
+        return False
+
+
+_PLAYOUT_NARROWS = _playout_narrows()
 _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1,"
-              "colorimetry=%s" % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN, _GST_COLORIMETRY))
+              "colorimetry=%s" % (_vfmt_list(), WIDTH, HEIGHT, FPS_NUM, FPS_DEN, _GST_COLORIMETRY))
+
+
+def _nat_vcaps_for(st0):
+    """Caps de sortie d'une tête. Une source qui déclare DÉJÀ la matrice BT.709, en plage limitée ou
+    inconnue (« 0:3:0:0 », « 2:3:5:1 »…), garde SA colorimétrie : videoconvert passe alors en
+    transparence. Imposer la chaîne « bt709 » à la lettre lui faisait refaire une conversion
+    complète, mathématiquement neutre — 1 cœur en DNxHR UHD et 31 images neuves/s au lieu de 50
+    (mesuré le 2026-10-11, sortie identique au pixel près). Toute autre source (BT.601, BT.2020,
+    plage pleine, colorimétrie absente) reste convertie vers ce que le flowDef annonce."""
+    c = st0.get_string("colorimetry") if st0 is not None and st0.has_field("colorimetry") else None
+    keep = False
+    if c and _GST_COLORIMETRY == "bt709":
+        if c == "bt709":
+            keep = True
+        else:
+            parts = c.split(":")
+            keep = len(parts) == 4 and parts[1] == "3" and parts[0] in ("0", "2")
+    return _NAT_VCAPS if not keep else _NAT_VCAPS.replace("colorimetry=%s" % _GST_COLORIMETRY, "colorimetry=%s" % c)
 
 
 # File de trames décodées PAR TÊTE dans l'élément, bornée en OCTETS et pas seulement en trames.
@@ -1051,7 +1093,7 @@ def _native_add_deck(uri, seek, rate, stop_s):
                 info["video"] = True
                 b = Gst.parse_bin_from_description(
                     "queue max-size-time=300000000 ! %s ! %svideorate ! "
-                    "capsfilter caps=\"%s\"" % (_vconvert(), _weave_for(st0), _NAT_VCAPS), True)
+                    "capsfilter caps=\"%s\"" % (_vconvert(), _weave_for(st0), _nat_vcaps_for(st0)), True)
                 sp = po.request_pad_simple("video_" + name)
                 info["vsrc"] = b
             elif kind.startswith("audio/"):

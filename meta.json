@@ -1,7 +1,14 @@
 {
-  "version": "0.29.3",
+  "version": "0.30.0",
   "date": "2026-10-11",
   "changes": {
+    "★ UHD : 0,5 à 1,9 cœur de moins, tenu sur 4 cœurs (0.30.0)": [
+      "★ Source 10/12 bits vers la sortie 8 bits (défaut du pipeline) : la chaîne laisse passer le 10 bits jusqu'à l'élément bobiplayout (image média ≥ 0.25), qui le réduit lui-même, au lieu de videoconvert. Sans l'élément qui sait le faire, chaîne d'avant.",
+      "★ Colorimétrie : une source qui déclare DÉJÀ la matrice BT.709 en plage limitée ou inconnue (« 0:3:0:0 »…) garde sa colorimétrie dans la chaîne — imposer « bt709 » à la lettre faisait refaire à videoconvert une conversion complète et neutre (1 cœur en DNxHR UHD, 31 images/s). Les autres (BT.601, BT.2020, plage pleine, absente) restent converties.",
+      "Mesuré le 2026-10-11, conteneur réel, UHD 2160p50, fichiers de 20 s : à 6 cœurs, DNxHR HQX 3,89 → 2,54 cœurs et AVC-Intra 4:2:2 4,10 → 2,20 ; à 4 cœurs (réglage par conteneur), 50 images neuves/s, 0 créneau manqué, 0 répétée, aucun OOM sous 2 Go. Sortie IDENTIQUE au pixel près à la réduction de référence. Calage bus +0,02 ms. Banc natif HD identique.",
+      "⚠ Un UHD SANS colorimétrie déclarée (fichier synthétique x264) est supposé BT.2020 par GStreamer, et converti vers BT.709 : coûteux, et les couleurs changent. Règle préexistante, à revoir (une caméra déclare sa colorimétrie).",
+      "Recommandation : un player UHD → 4 cœurs par le réglage de ressources du conteneur (profil du manifeste : 3)."
+    ],
     "★ UHD dans les 2 Go du conteneur (0.29.3)": [
       "★ Le player UHD dépassait la limite mémoire de son conteneur (2 Go, profil du manifeste) : deux têtes en boucle à 3,0-3,4 Go, et le noyau le tuait au changement de fichier (trois têtes à la fois). Quatre corrections, mesurées le 2026-10-11 (banc mémoire sur 3 cœurs, puis conteneur réel limité à 2 Go) :",
       "1) Seuil mmap glibc FIXE à 4 Mo (et M_TRIM_THRESHOLD 16 Mo) : par défaut il monte jusqu'à 32 Mo, et les grands tampons finissaient dans des tas qui ne rendent rien au système — un player déchargé gardait 2,6 Go. 2) malloc_trim(0) après chaque retrait de tête : déchargé → 0,2 Go. 3) File de l'élément : plancher 3 trames au lieu de 6 (il l'emportait sur la borne de 128 Mo en UHD 10 bits : 200 Mo par tête). 4) Au changement de fichier/seek, la tête PRÉPARÉE (boucle, clip suivant) est retirée AVANT de créer la nouvelle, et la suivante n'est préparée qu'une fois l'ancienne réellement retirée : jamais plus de deux têtes.",
