@@ -1,7 +1,14 @@
 {
-  "version": "0.29.2",
+  "version": "0.29.3",
   "date": "2026-10-11",
   "changes": {
+    "★ UHD dans les 2 Go du conteneur (0.29.3)": [
+      "★ Le player UHD dépassait la limite mémoire de son conteneur (2 Go, profil du manifeste) : deux têtes en boucle à 3,0-3,4 Go, et le noyau le tuait au changement de fichier (trois têtes à la fois). Quatre corrections, mesurées le 2026-10-11 (banc mémoire sur 3 cœurs, puis conteneur réel limité à 2 Go) :",
+      "1) Seuil mmap glibc FIXE à 4 Mo (et M_TRIM_THRESHOLD 16 Mo) : par défaut il monte jusqu'à 32 Mo, et les grands tampons finissaient dans des tas qui ne rendent rien au système — un player déchargé gardait 2,6 Go. 2) malloc_trim(0) après chaque retrait de tête : déchargé → 0,2 Go. 3) File de l'élément : plancher 3 trames au lieu de 6 (il l'emportait sur la borne de 128 Mo en UHD 10 bits : 200 Mo par tête). 4) Au changement de fichier/seek, la tête PRÉPARÉE (boucle, clip suivant) est retirée AVANT de créer la nouvelle, et la suivante n'est préparée qu'une fois l'ancienne réellement retirée : jamais plus de deux têtes.",
+      "Résultat, conteneur limité à 2 Go, fichiers réalistes (AVC-Intra 4:2:2 10 bits UHD niveau 5.2, 8 tranches ; DNxHR HQX UHD), en boucle avec changements de fichier : pic échantillonné 1,84-1,93 Go cache de fichiers compris (anonyme ~1,3 Go + anneau MXL 159 Mo), AUCUN OOM. Banc mémoire : pic d'anonyme 1,72 → 1,10 Go.",
+      "⚠ Limite : un H.264 UHD de niveau 6.1 (fichier synthétique) coûte ~1,3 Go de décodeur PAR TÊTE (mémoire d'images dimensionnée par le niveau, multipliée par le threading par images) — il dépasse toujours 2 Go à deux têtes : pour ces fichiers, le réglage de ressources par conteneur. Et la cadence UHD n'est pas tenue sur 3 cœurs en DNxHR (~35-43 images neuves/s) : c'est un manque de CPU, chantier distinct.",
+      "Corrigé en route : le retrait de la tête préparée, hors de la garde « redémarrage », laissait le cue d'un pas à pas s'appliquer à l'ancienne tête (+1 image au lieu de +10). Banc natif HD de non-régression identique."
+    ],
     "★ Sortie entrelacée depuis une source 50p : un champ par image (0.29.2)": [
       "★ Sortie 1080i25 (ou 29,97i) depuis une source PROGRESSIVE à cadence double : videorate gardait une image sur deux — la moitié de la résolution temporelle perdue, et un événement n'y tombait qu'à 40 ms près. L'élément `interlace` (motif 1:1, ordre de champs de la sortie) tisse désormais deux images successives en une trame, un champ par image, comme une caméra entrelacée. Inséré seulement dans ce cas (sortie entrelacée, source progressive, cadence double) ; ailleurs, chaîne inchangée.",
       "Mesuré le 2026-10-11 sur le bus (banc_avsync_tai, sortie 1080i25 tff, source ProRes 1080p50 avsync) : bip − flash −19,98 ms AVANT, +0,02 ms APRÈS, sur 8 cycles ; 25 trames neuves/s, aucun créneau manqué. Banc natif en sortie 1080i25 (sources 25i et 50p) identique."

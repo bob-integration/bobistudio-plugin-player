@@ -32,9 +32,19 @@ def _mxl_lib_state():
 # Arènes malloc BORNÉES (mesuré 2026-10-11, player natif dans sa limite de 2 Go) : chaque fil de
 # streaming GStreamer (démuxeur, décodeur et ses fils, une file par piste, deux têtes) prend sa
 # propre arène glibc, et la mémoire libérée par l'une ne sert pas aux autres. Avant tout fil.
+#
+# Seuil mmap FIXE (4 Mo) : par défaut glibc le relève dynamiquement jusqu'à 32 Mo après chaque
+# libération, et les grands tampons (images décodées, données compressées) finissent dans les tas,
+# qui ne rendent rien au système. Mesuré 2026-10-11 en UHD 10 bits (banc mémoire, 3 cœurs) : un
+# player déchargé gardait 2,6 Go ; seuil fixe → 0,8 Go, et malloc_trim après chaque retrait de
+# tête (cf. _native_remove_deck) → 0,2 Go. Le pic de deux têtes passe de 1,7 à 1,35 Go d'anonyme.
+_libc = None
 try:
     import ctypes as _ct
-    _ct.CDLL("libc.so.6").mallopt(-8, 2)   # M_ARENA_MAX
+    _libc = _ct.CDLL("libc.so.6")
+    _libc.mallopt(-8, 2)                   # M_ARENA_MAX
+    _libc.mallopt(-3, 4 << 20)             # M_MMAP_THRESHOLD (fixe : désactive l'ajustement)
+    _libc.mallopt(-1, 16 << 20)            # M_TRIM_THRESHOLD
 except Exception:
     pass
 
@@ -887,7 +897,8 @@ if str(CONFIG.get("engine") or "native").strip().lower() != "native":
     log("config engine=%s ignorée : le moteur Python est retiré depuis 0.27.0" % CONFIG.get("engine"), "warning")
 
 _nat = {{"pipe": None, "po": None, "decks": {{}}, "active": "", "armed": None, "seq": 0, "restarting": 0,
-        "eos_deck": None, "eos_wait": None, "sig": None, "lock": threading.Lock(), "retiring": set()}}
+        "eos_deck": None, "eos_wait": None, "sig": None, "lock": threading.Lock(), "retiring": set(),
+        "removing": 0}}
 _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1,"
               "colorimetry=%s" % (_GST_VFMT, WIDTH, HEIGHT, FPS_NUM, FPS_DEN, _GST_COLORIMETRY))
 
@@ -895,7 +906,9 @@ _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-as
 # File de trames décodées PAR TÊTE dans l'élément, bornée en OCTETS et pas seulement en trames.
 # Une demi-seconde est confortable en HD (25 × 4 Mo), ruineuse en UHD (25 × 16,6 Mo = 415 Mo par
 # tête, deux têtes) : mesuré 2026-10-11, un player UHD atteignait sa limite de 2 Go et le
-# décodeur AVC 4:2:2 n'y sortait plus une image. Plancher de 6 trames : la gigue d'un décodeur.
+# décodeur AVC 4:2:2 n'y sortait plus une image. Plancher de 3 trames (6 jusqu'en 0.29.2 : il
+# l'emportait sur la borne en octets en UHD 10 bits — 200 Mo par tête ; à 3, aucun créneau manqué
+# de plus au banc du 2026-10-11).
 _NAT_QUEUE_BYTES = 128 << 20
 
 
@@ -920,7 +933,7 @@ def _weave_for(st0):
 def _native_queue_frames():
     samples = WIDTH * HEIGHT * {{"420": 1.5, "422": 2.0, "444": 3.0}}.get(CHROMA, 2.0)
     frame = samples * (2 if BIT_DEPTH > 8 else 1)
-    return int(max(6, min(max(4, FPS_NUM // max(1, FPS_DEN) // 2), _NAT_QUEUE_BYTES // frame)))
+    return int(max(3, min(max(4, FPS_NUM // max(1, FPS_DEN) // 2), _NAT_QUEUE_BYTES // frame)))
 
 
 def _native_start():
@@ -1171,6 +1184,16 @@ def _native_remove_deck(name):
     info = _nat["decks"].pop(name, None)
     if not info:
         return
+    with _nat["lock"]:
+        _nat["removing"] += 1
+    try:
+        _native_remove_deck_body(name, info)
+    finally:
+        with _nat["lock"]:
+            _nat["removing"] -= 1
+
+
+def _native_remove_deck_body(name, info):
     # Une tête PRÉPARÉE (armée) peut être retirée pendant sa construction — changement de fichier
     # pendant qu'elle s'ouvre. Passer à NULL pendant que l'ajout la fait monter en PLAYING laissait
     # le décodeur en PAUSED au moment de sa destruction (GStreamer-CRITICAL, vu en UHD).
@@ -1206,6 +1229,12 @@ def _native_remove_deck(name):
     except Exception as e:
         _log_engine("diag tête %s : %s" % (name, e))
     info.clear()
+    # Rendre au système ce que la tête a libéré dans les tas (cf. seuil mmap, en tête de fichier).
+    if _libc is not None:
+        try:
+            _libc.malloc_trim(0)
+        except Exception:
+            pass
 
 
 def _native_drop_others(keep):
@@ -1259,6 +1288,7 @@ def _native_restart():
     po = _nat["po"]
     path = _resolve_path(f)
     uri = _to_uri(path)
+    armed = _nat["armed"]
     _nat["armed"] = None
     _nat["sig"] = None
     po.set_property("next-deck", "")
@@ -1267,6 +1297,13 @@ def _native_restart():
     # image, sur l'ancienne, et la nouvelle restait en pause sans montrer la sienne).
     _nat["restarting"] += 1
     try:
+        # La tête PRÉPARÉE (boucle, clip suivant) ne servira plus : retirée AVANT de créer la
+        # nouvelle, sinon trois têtes coexistaient le temps du chargement — en UHD, au-delà des
+        # 2 Go du conteneur (player tué par le noyau au changement de fichier, mesuré le
+        # 2026-10-11). DANS la garde ci-dessus : ce retrait peut durer, et hors d'elle le cue d'un
+        # pas à pas s'appliquait à l'ancienne tête (+1 image au lieu de +10, vu au banc).
+        if armed:
+            _native_remove_deck(armed["name"])
         _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri)
     finally:
         _nat["restarting"] -= 1
@@ -1486,7 +1523,10 @@ def _native_sync():
                 stale = _nat["armed"]["name"]; _nat["armed"] = None; _nat["sig"] = None
                 po.set_property("next-deck", "")
                 threading.Thread(target=_native_remove_deck, args=(stale,), daemon=True).start()
-            if _nat["armed"] is None and _nat["sig"] != _predict_sig():
+            # Préparer la tête suivante seulement quand l'ancienne est RÉELLEMENT retirée (mémoire
+            # rendue) : juste après une bascule, son retrait tourne encore — trois têtes à la fois.
+            if _nat["armed"] is None and _nat["sig"] != _predict_sig() and not _nat["removing"] \
+                    and len(_nat["decks"]) <= 1:
                 arming[0] = True
                 def _job():
                     try: _native_arm()
