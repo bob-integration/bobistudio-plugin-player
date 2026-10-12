@@ -304,5 +304,12 @@
   "plugin.player.osd_open": "Réglages…",
   "plugin.player.osd_state_on": "active",
   "plugin.player.osd_state_off": "désactivée",
-  "plugin.player.osd_stats_tip": "Chaque image de sortie est composée une fois. « Éléments mis à jour » compte les textes et barres refaits parce que leur contenu a changé : chaque compteur affiché à l'image près change à chaque image du clip, les niveaux et la barre au plus 10 fois par seconde."
+  "plugin.player.osd_stats_tip": "Chaque image de sortie est composée une fois. « Éléments mis à jour » compte les textes et barres refaits parce que leur contenu a changé : chaque compteur affiché à l'image près change à chaque image du clip, les niveaux et la barre au plus 10 fois par seconde.",
+  "plugin.player.fetch_lost": "suivi du rapatriement perdu",
+  "plugin.player.fetch_verifying": "vérification…",
+  "plugin.player.fetch_eta": "{p} % · {t} restantes",
+  "plugin.player.fetch_pct": "{p} %",
+  "plugin.player.fetch_done": "copie faite",
+  "plugin.player.fetch_failed": "échec — réessayer",
+  "plugin.player.fetch_failed_tip": "Rapatriement en échec : {e} — clic : réessayer"
 }

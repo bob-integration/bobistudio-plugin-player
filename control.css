@@ -411,6 +411,11 @@
 .plb-pl-avail { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; }
 .plb-pl-avail.run { background:var(--accent-soft); color:var(--accent); }
 .plb-pl-avail.off { background:var(--status-stopped-bg); color:var(--status-stopped-fg); cursor:pointer; }
+/* Avancement du rapatriement : barre fine dans l'étiquette de la ligne. */
+.plb-fetch-bar { display:inline-block; width:44px; height:4px; margin-right:5px; vertical-align:middle;
+    border-radius:2px; background:var(--border-soft); overflow:hidden; }
+.plb-fetch-bar > i { display:block; height:100%; background:var(--accent); transition:width .8s linear; }
+.plb-mv-next-fetch .plb-pl-avail { font-size:0.85em; margin-left:0; }
 /* ── Suivant (glissé pendant la lecture) ── */
 .plb-mv-next { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:0.85em; margin:6px 0;
     padding:4px 8px; border-radius:6px; background:var(--accent-soft); }

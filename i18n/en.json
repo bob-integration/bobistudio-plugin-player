@@ -304,5 +304,12 @@
   "plugin.player.osd_open": "Settings…",
   "plugin.player.osd_state_on": "on",
   "plugin.player.osd_state_off": "off",
-  "plugin.player.osd_stats_tip": "Each output frame is composed once. “Element updates” counts texts and bars rebuilt because their content changed: each frame-accurate counter changes on every clip frame, levels and the bar at most 10 times per second."
+  "plugin.player.osd_stats_tip": "Each output frame is composed once. “Element updates” counts texts and bars rebuilt because their content changed: each frame-accurate counter changes on every clip frame, levels and the bar at most 10 times per second.",
+  "plugin.player.fetch_lost": "lost track of the fetch",
+  "plugin.player.fetch_verifying": "verifying…",
+  "plugin.player.fetch_eta": "{p} % · {t} left",
+  "plugin.player.fetch_pct": "{p} %",
+  "plugin.player.fetch_done": "copied",
+  "plugin.player.fetch_failed": "failed — retry",
+  "plugin.player.fetch_failed_tip": "Fetch failed: {e} — click to retry"
 }

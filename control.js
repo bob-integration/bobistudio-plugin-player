@@ -158,17 +158,42 @@ window.MXLPlugins["player"] = {
       const a = aid ? ((ml.assets()||[]).find(x=>x.id===aid) || null) : ml.byPath(f);
       dropOne({file:f||'', asset:aid || (a ? a.id : null), title:assetTitle(a)});
     });
-    // Rapatriement d'un média sans copie sur ce nœud (copie VÉRIFIÉE par la base des médias) ;
-    // une seule opération à la fois côté orchestrateur. Renvoie vrai quand la copie est là.
+    // Rapatriement d'un média sans copie sur ce nœud (copie VÉRIFIÉE par la base des médias), en
+    // tâche SUIVIE côté orchestrateur : `onProg(j)` reçoit {state, done_bytes, total_bytes, eta_s}
+    // au plus une fois par seconde ; l'interrogation s'arrête à la fin et au démontage.
     const sleep = ms => new Promise(r=>setTimeout(r, ms));
-    async function fetchAsset(aid){
+    let _gone=false;
+    async function fetchAsset(aid, onProg){
       const r=await fetch('/api/media/fetch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vmid, asset_id:aid})});
       const d=await r.json().catch(()=>({}));
       if(!r.ok || d.ok===false) return {ok:false, busy:r.status===409, error:d.error||('HTTP '+r.status)};
-      for(;;){ await sleep(1500);
-        const j=await (await fetch('/api/media/scan')).json().catch(()=>({}));
-        if(j.running) continue;
-        return j.error ? {ok:false, error:j.error} : {ok:true, path:(j.result||{}).local_path}; }
+      if(d.state==='done') return {ok:true, path:d.path};
+      if(!d.job){                         // orchestrateur antérieur : emplacement unique de la base
+        for(;;){ await sleep(1500); if(_gone) return {ok:false, gone:true};
+          const j=await (await fetch('/api/media/scan')).json().catch(()=>({}));
+          if(j.running) continue;
+          return j.error ? {ok:false, error:j.error} : {ok:true, path:(j.result||{}).local_path}; }
+      }
+      if(onProg) onProg(d);
+      for(let lost=0;;){ await sleep(1000); if(_gone) return {ok:false, gone:true};
+        let rr, j;
+        try{ rr=await fetch('/api/media/fetch/'+encodeURIComponent(d.job)); j=await rr.json().catch(()=>({})); }
+        catch(_){ if(++lost>30) return {ok:false, error:T('plugin.player.fetch_lost','suivi du rapatriement perdu')}; continue; }
+        if(rr.status===404) return {ok:false, error:j.error||T('plugin.player.fetch_lost','suivi du rapatriement perdu')};
+        if(!rr.ok){ if(++lost>30) return {ok:false, error:j.error||('HTTP '+rr.status)}; continue; }
+        lost=0; if(onProg) onProg(j);
+        if(j.state==='done') return {ok:true, path:j.path};
+        if(j.state==='failed') return {ok:false, error:j.error||T('plugin.player.offline','hors ligne')};
+      }
+    }
+    // Libellé d'avancement : barre fine + « 43 % · 1:20 restantes », « vérification… » ensuite.
+    function fetchLabel(p){
+      if(p && p.state==='verifying') return esc(T('plugin.player.fetch_verifying','vérification…'));
+      if(!p || p.state!=='copying' || !p.total_bytes) return esc(T('plugin.player.fetching','rapatriement…'));
+      const pc=Math.max(0, Math.min(100, Math.floor(100*p.done_bytes/p.total_bytes)));
+      const txt = p.eta_s!=null ? T('plugin.player.fetch_eta','{p} % · {t} restantes').replace('{p}', pc).replace('{t}', fmtDur(Math.max(1, p.eta_s)))
+                                : T('plugin.player.fetch_pct','{p} %').replace('{p}', pc);
+      return `<span class="plb-fetch-bar"><i style="width:${pc}%"></i></span>${esc(txt)}`;
     }
     // Glisser / « Charger » : le conteneur décide (en lecture → le suivant ; sinon chargé au cue).
     async function dropOne(e, retried){
@@ -505,8 +530,10 @@ window.MXLPlugins["player"] = {
       if(it.avail!=='missing') return '';
       const st=it.asset ? _fetchSt[it.asset] : null;
       if(st && (st.s==='run' || st.s==='done'))
-        return ` <span class="plb-pl-avail run">${esc(T('plugin.player.fetching','rapatriement…'))}</span>`;
-      return ` <span class="plb-pl-avail off" data-retry="${esc(it.asset||'')}" title="${esc((st&&st.err)||T('plugin.player.offline_tip','Aucune copie sur ce nœud ; clic : réessayer le rapatriement'))}">${esc(T('plugin.player.offline','hors ligne'))}</span>`;
+        return ` <span class="plb-pl-avail run" data-fetch-aid="${esc(it.asset)}">${st.s==='run' ? fetchLabel(st.p) : esc(T('plugin.player.fetch_done','copie faite'))}</span>`;
+      // Échec : le libellé le DIT (« échec — réessayer »), la raison est dans l'infobulle.
+      const failed = st && st.s==='fail';
+      return ` <span class="plb-pl-avail off" data-retry="${esc(it.asset||'')}" title="${esc(failed ? T('plugin.player.fetch_failed_tip','Rapatriement en échec : {e} — clic : réessayer').replace('{e}', st.err||'') : T('plugin.player.offline_tip','Aucune copie sur ce nœud ; clic : réessayer le rapatriement'))}">${esc(failed ? T('plugin.player.fetch_failed','échec — réessayer') : T('plugin.player.offline','hors ligne'))}</span>`;
     }
     // Rapatriement AUTOMATIQUE des entrées sans copie ici (et du suivant), une à la fois. Un échec
     // reste affiché « hors ligne » sans relance en boucle ; un clic sur la ligne relance.
@@ -517,16 +544,22 @@ window.MXLPlugins["player"] = {
       const miss=[...(S.playlist||[]), ...(S.queued?[S.queued]:[])].filter(x=>x && x.avail==='missing' && x.asset
         && !(_fetchSt[x.asset] && (_fetchSt[x.asset].s==='fail' || (_fetchSt[x.asset].s==='done' && now-_fetchSt[x.asset].t<20000))));
       if(!miss.length) return;
-      const aid=miss[0].asset; _fetchBusy=true; _fetchSt[aid]={s:'run', t:now}; renderPlaylist();
+      const aid=miss[0].asset; _fetchBusy=true; _fetchSt[aid]={s:'run', t:now}; renderPlaylist(); renderQueued();
       try{
-        const f=await fetchAsset(aid);
+        // Avancement mis à jour EN PLACE (la ligne, et « Suivant : »), sans reconstruire la table.
+        const f=await fetchAsset(aid, p=>{ const x=_fetchSt[aid]; if(!x || x.s!=='run') return; x.p=p;
+          el.querySelectorAll('[data-fetch-aid]').forEach(n=>{ if(n.dataset.fetchAid===aid) n.innerHTML=fetchLabel(p); });
+          renderQueued(); });
+        if(f.gone) return;
         if(f.ok) _fetchSt[aid]={s:'done', t:Date.now()};     // l'index du conteneur suit en ≤ 5 s
         else if(f.busy) delete _fetchSt[aid];                // autre opération en cours : plus tard
         else _fetchSt[aid]={s:'fail', t:Date.now(), err:f.error};
-      } finally { _fetchBusy=false; setTimeout(refresh,300); }
+      } finally { _fetchBusy=false; if(!_gone){ renderPlaylist(); renderQueued(); setTimeout(refresh,300); } }
     }
-    $('.plb-pl-table').addEventListener('click', e=>{ const b=e.target.closest('[data-retry]'); if(!b) return;
-      e.stopPropagation(); delete _fetchSt[b.dataset.retry]; autoFetch(); });
+    const onRetry = e=>{ const b=e.target.closest('[data-retry]'); if(!b) return;
+      e.stopPropagation(); delete _fetchSt[b.dataset.retry]; autoFetch(); };
+    $('.plb-pl-table').addEventListener('click', onRetry);
+    { const nx=$('.plb-mv-next'); if(nx) nx.addEventListener('click', onRetry); }
     function editTc(cell, i, field){
       plEditing=true;
       const cur=S.playlist[i][field];
@@ -743,8 +776,10 @@ window.MXLPlugins["player"] = {
     function renderQueued(){
       const q=S.queued, box=$('.plb-mv-next'); if(!box) return;
       box.hidden=!q;
-      if(q) box.querySelector('.plb-mv-next-name').textContent = (q.title || baseName(q.file) || q.asset || '')
-        + (q.avail==='missing' ? ' — '+T('plugin.player.offline','hors ligne') : '');
+      if(!q) return;
+      box.querySelector('.plb-mv-next-name').textContent = q.title || baseName(q.file) || q.asset || '';
+      const fe=box.querySelector('.plb-mv-next-fetch'); if(!fe) return;
+      fe.innerHTML = q.avail==='missing' ? availTag(q) : '';
     }
     $('.plb-mv-next-clear').onclick=async ()=>{ await api('/queue',{clear:true}); setTimeout(refresh,200); };
 
@@ -954,7 +989,7 @@ window.MXLPlugins["player"] = {
     buildMeters();
     loadFiles();
     refresh();
-    this._cleanup = ()=>{ clearTimeout(_timer); clearInterval(_vu); try{ ml.destroy(); }catch(_){}
+    this._cleanup = ()=>{ _gone=true; clearTimeout(_timer); clearInterval(_vu); try{ ml.destroy(); }catch(_){}
       if(_tcRaf){ cancelAnimationFrame(_tcRaf); _tcRaf=null; }
       el.removeEventListener('keydown', onKey);
       if(this._onDocClick) document.removeEventListener('click', this._onDocClick); };

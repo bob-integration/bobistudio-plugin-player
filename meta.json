@@ -1,7 +1,10 @@
 {
-  "version": "0.39.3",
+  "version": "0.39.4",
   "date": "2026-10-12",
   "changes": {
+    "Avancement du rapatriement (0.39.4)": [
+      "Une ligne de playlist (et la ligne « Suivant : ») dont le média se rapatrie affiche une barre fine et « 43 % · 1:20 restantes » pendant la copie, « vérification… » pendant le contrôle d'empreinte, puis se recharge comme avant. Le rapatriement est une tâche SUIVIE de l'orchestrateur (POST /api/media/fetch → {job}, GET /api/media/fetch/<job> → état, octets, débit mesuré, temps restant), interrogée au plus une fois par seconde et plus du tout au démontage ; deux demandes pour la même copie rejoignent la même tâche. Échec : « échec — réessayer » (la raison dans l'infobulle), clic pour relancer."
+    ],
     "Un média arrivé après le démarrage se charge (0.39.3)": [
       "Charger / glisser un média dont la copie est arrivée sur le volume APRÈS le démarrage du player (envoi depuis le poste, copie, enregistrement) répondait « média sans copie sur ce nœud » : l'index identité → chemin n'était refait que pour les entrées de la playlist. Un geste de l'utilisateur relit désormais le volume avant de répondre (au plus une fois toutes les 2 s)."
     ],
