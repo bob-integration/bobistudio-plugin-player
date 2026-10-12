@@ -4,7 +4,7 @@ Player broadcast : lit un fichier ou une playlist depuis `/mnt/media` et le prod
 
 ## Charger un média
 
-Depuis la bibliothèque (en bas de la page) : **double-clic**, bouton **Charger**, ou **glisser** la ligne sur le player. Le média est chargé **calé sur sa première image** ; **Lecture** le met à l'antenne.
+Depuis la bibliothèque (en bas de la page ; sélection au clic sur la ligne, Ctrl / Maj, clic droit, bins et recherche avancée : voir l'article « Base des médias » de l'Aide) : **double-clic**, bouton **Charger**, ou **glisser** la ligne sur le player. Le média est chargé **calé sur sa première image** ; **Lecture** le met à l'antenne.
 
 **Règle d'antenne** : si le player est **en lecture**, rien n'est coupé — le média glissé (ou chargé) devient le **suivant** : inséré après le clip courant en playlist, ou affiché « Suivant : … » hors playlist (bouton **Annuler**), et il prend l'antenne à la fin du clip courant, sans trou. À l'arrêt, en pause ou au cue, il est chargé directement.
 
@@ -23,6 +23,10 @@ Un fichier écrit par un recorder en mode **Lisible pendant l'enregistrement** (
 Un clip **Avid** du recorder se charge par son fichier `_v1.mxf` (ses pistes audio `_aN` sont ouvertes avec lui), en cours d'enregistrement comme une fois clos — image média 0.24.
 
 Nécessite l'image média 0.22 sur le nœud ; sans elle, le fichier se lit seulement jusqu'à ce qui était écrit au chargement (un avertissement le dit).
+
+## Proxys
+
+Le player lit toujours l'**original**. Le proxy de lecture d'un média (copie légère faite pour être vue dans le navigateur, depuis la fiche Infos) n'est jamais envoyé à l'antenne.
 
 ## Serveur réseau
 
@@ -137,9 +141,10 @@ La sortie vidéo peut être publiée **bande par bande** au lieu d'attendre l'im
 
 Un flux vidéo **supplémentaire** (`<player>_osd`, dernier port de sortie) : la vidéo du player avec les informations **incrustées à l'image près** — nom du clip (ou titre de la fiche), temps écoulé, temps **restant** (orange ≤ 30 s, rouge ≤ 10 s, seuils réglables), TC du clip s'il en porte un, barre de progression avec points In/Out, position dans la playlist (« 3 / 12 »), clip suivant, reste de la playlist, état (lecture, pause, cue, boucle, fin), niveaux des sorties audio routées, cadre d'état coloré.
 
-- **Désactivée par défaut** ; l'interrupteur du panneau **Sortie OSD** l'active à chaud. Désactivée = **aucun** rendu et **aucun** flux (le flux est retiré, pas laissé figé).
+- **Désactivée par défaut**. Dans la colonne du player, la ligne **Sortie OSD** indique l'état (« active » / « désactivée ») ; **Réglages…** ouvre une fenêtre où l'on l'active à chaud, choisit la définition, les éléments et les préréglages. Désactivée = **aucun** rendu et **aucun** flux (le flux est retiré, pas laissé figé).
 - Chaque élément s'affiche ou se masque, se place (X, Y en % de l'image) et se dimensionne (taille en % de la hauteur).
 - Définition : pleine, 1280×720 ou moitié. La moitié exacte est une simple copie à pas 2 ; le descripteur de port annonce la définition pleine (cf. Bugs connus).
 - **Images** : compteurs à l'image près (redessinés à chaque image) ; sinon à la seconde.
 - **Préréglages** : une mise en page s'enregistre, se rappelle sur ce player, s'applique à plusieurs players d'un coup (« À d'autres players… »), et par macro.
 - Macros : `osd_enable`, `osd_element`, `osd_res`, `osd_recall` ; seuils d'alerte dans l'arbre de paramètres ; état `osd_enabled`.
+- **Mesure** : la fenêtre affiche le flux, la définition, les images/s, le temps de composition par image et les **éléments mis à jour par seconde** — les textes et barres refaits parce que leur contenu a changé (chaque compteur affiché à l'image près en refait un par image). Chaque image de sortie est composée une seule fois : ce chiffre mesure le travail utile, pas la cadence du flux.
