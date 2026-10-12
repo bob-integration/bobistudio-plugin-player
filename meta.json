@@ -1,7 +1,10 @@
 {
-  "version": "0.39.1",
+  "version": "0.39.2",
   "date": "2026-10-12",
   "changes": {
+    "Mesure de l'OSD lisible (0.39.2)": [
+      "Le compteur « redessins/s » devient « éléments mis à jour/s », avec une infobulle : chaque image de sortie est composée UNE fois ; ce chiffre compte les textes et barres refaits parce que leur contenu a changé (3 compteurs à l'image près sur un clip 25p = 75/s, + niveaux et barre ≤ 10/s chacun)."
+    ],
     "Réglages de la sortie OSD dans une fenêtre (0.39.1)": [
       "Réglage rarement touché : la colonne ne montre plus qu'une ligne « Sortie OSD · active/désactivée » avec « Réglages… » ; activation, définition, seuils, éléments, préréglages et mesure passent dans une fenêtre (plus large : la colonne Taille des éléments redevient visible)."
     ],

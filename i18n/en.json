@@ -194,7 +194,7 @@
   "plugin.player.osd_res_full": "Full",
   "plugin.player.osd_res_half": "Half",
   "plugin.player.osd_size": "Size %",
-  "plugin.player.osd_stats": "Flow {f} · {w}×{h} · {fps} fps · {ms} ms/frame · {r} redraws/s",
+  "plugin.player.osd_stats": "Flow {f} · {w}×{h} · {fps} fps · {ms} ms/frame · {r} element updates/s",
   "plugin.player.osd_title": "OSD output",
   "plugin.player.osd_warn": "Orange ≤",
   "plugin.player.pause_tip": "Pause (Space)",
@@ -303,5 +303,6 @@
   "type.player.wire.produces.4": "Monitoring",
   "plugin.player.osd_open": "Settings…",
   "plugin.player.osd_state_on": "on",
-  "plugin.player.osd_state_off": "off"
+  "plugin.player.osd_state_off": "off",
+  "plugin.player.osd_stats_tip": "Each output frame is composed once. “Element updates” counts texts and bars rebuilt because their content changed: each frame-accurate counter changes on every clip frame, levels and the bar at most 10 times per second."
 }

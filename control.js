@@ -780,8 +780,9 @@ window.MXLPlugins["player"] = {
         tr.querySelectorAll('input').forEach(inp=>{ if(document.activeElement===inp) return;
           if(inp.dataset.f==='on') inp.checked=!!e.on; else inp.value = e[inp.dataset.f]!=null ? Math.round(e[inp.dataset.f]*1000)/10 : ''; }); });
       const st=S.osd_stats||{}, sEl=$('.plb-osd-stats');
+      sEl.title=T('plugin.player.osd_stats_tip','');
       sEl.textContent = o.enabled
-        ? T('plugin.player.osd_stats','Flux {f} · {w}×{h} · {fps} img/s · {ms} ms/image · {r} redessins/s')
+        ? T('plugin.player.osd_stats','Flux {f} · {w}×{h} · {fps} img/s · {ms} ms/image · {r} éléments mis à jour/s')
             .replace('{f}', S.osd_flow||'').replace('{w}', st.width||'?').replace('{h}', st.height||'?')
             .replace('{fps}', st.fps!=null?st.fps:'…').replace('{ms}', st.render_ms!=null?st.render_ms:'…').replace('{r}', st.redraws_s!=null?st.redraws_s:'…')
         : T('plugin.player.osd_off_note','Désactivée : aucun rendu, aucun flux.');

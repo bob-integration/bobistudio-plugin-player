@@ -194,7 +194,7 @@
   "plugin.player.osd_res_full": "Pleine",
   "plugin.player.osd_res_half": "Moitié",
   "plugin.player.osd_size": "Taille %",
-  "plugin.player.osd_stats": "Flux {f} · {w}×{h} · {fps} img/s · {ms} ms/image · {r} redessins/s",
+  "plugin.player.osd_stats": "Flux {f} · {w}×{h} · {fps} img/s · {ms} ms/image · {r} éléments mis à jour/s",
   "plugin.player.osd_title": "Sortie OSD",
   "plugin.player.osd_warn": "Orange ≤",
   "plugin.player.pause_tip": "Pause (Espace)",
@@ -303,5 +303,6 @@
   "type.player.wire.produces.4": "Monitoring",
   "plugin.player.osd_open": "Réglages…",
   "plugin.player.osd_state_on": "active",
-  "plugin.player.osd_state_off": "désactivée"
+  "plugin.player.osd_state_off": "désactivée",
+  "plugin.player.osd_stats_tip": "Chaque image de sortie est composée une fois. « Éléments mis à jour » compte les textes et barres refaits parce que leur contenu a changé : chaque compteur affiché à l'image près change à chaque image du clip, les niveaux et la barre au plus 10 fois par seconde."
 }
