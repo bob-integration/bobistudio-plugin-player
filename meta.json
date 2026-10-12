@@ -1,7 +1,10 @@
 {
-  "version": "0.39.2",
+  "version": "0.39.3",
   "date": "2026-10-12",
   "changes": {
+    "Un média arrivé après le démarrage se charge (0.39.3)": [
+      "Charger / glisser un média dont la copie est arrivée sur le volume APRÈS le démarrage du player (envoi depuis le poste, copie, enregistrement) répondait « média sans copie sur ce nœud » : l'index identité → chemin n'était refait que pour les entrées de la playlist. Un geste de l'utilisateur relit désormais le volume avant de répondre (au plus une fois toutes les 2 s)."
+    ],
     "Mesure de l'OSD lisible (0.39.2)": [
       "Le compteur « redessins/s » devient « éléments mis à jour/s », avec une infobulle : chaque image de sortie est composée UNE fois ; ce chiffre compte les textes et barres refaits parce que leur contenu a changé (3 compteurs à l'image près sur un clip 25p = 75/s, + niveaux et barre ≤ 10/s chacun)."
     ],

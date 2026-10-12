@@ -682,6 +682,26 @@ def _entry_path(it):
     return ""
 
 
+def _entry_path_now(it):
+    """`_entry_path` pour un GESTE de l'utilisateur (charger, glisser, mettre en suivant) : un média
+    absent de l'index est cherché sur le volume AVANT de répondre « sans copie ». L'index n'était
+    refait que pour les entrées de la playlist : un fichier arrivé après le démarrage (envoi depuis
+    le poste, copie, enregistrement) restait introuvable — recette du 2026-10-12. Borné : au plus
+    une relecture du volume toutes les 2 s (pas sur /state, appelé en boucle)."""
+    f = _entry_path(it)
+    if f or not it.get("asset"):
+        return f
+    with _asset_lock:
+        recent = time.time() - _asset_idx["t"] < 2.0
+    if not recent:
+        try:
+            _asset_refresh()
+        except Exception as e:                                       # noqa: BLE001
+            log("index des médias : %s" % e, "warning")
+        f = _entry_path(it)
+    return f
+
+
 def _entry_avail(it):
     """« here » (lisible ici) | « missing » (pas de copie sur ce nœud : à rapatrier)."""
     f = it.get("file") or ""
@@ -2966,7 +2986,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             # fait foi) ; `title` = titre de la fiche, pour l'OSD. Sans copie ici : 409 `missing`,
             # la console rapatrie (copie vérifiée) puis recharge.
             item = _adopt_identity([_pl_item(body)])[0]
-            f = _entry_path(item)
+            f = _entry_path_now(item)
             if not f:
                 return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),
                                    "asset": item["asset"], "error": "média sans copie sur ce nœud" if item["asset"]
@@ -2984,7 +3004,7 @@ class ControlHandler(BaseHTTPRequestHandler):
         elif path == "/drop":
             # GLISSER un média sur le player : règle d'antenne (cf. _drop).
             item = _adopt_identity([_pl_item(body)])[0]
-            f = _entry_path(item)
+            f = _entry_path_now(item)
             if not f:
                 return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),
                                    "asset": item["asset"], "error": "média sans copie sur ce nœud" if item["asset"]
