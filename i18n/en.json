@@ -311,5 +311,6 @@
   "plugin.player.fetch_pct": "{p} %",
   "plugin.player.fetch_done": "copied",
   "plugin.player.fetch_failed": "failed — retry",
-  "plugin.player.fetch_failed_tip": "Fetch failed: {e} — click to retry"
+  "plugin.player.fetch_failed_tip": "Fetch failed: {e} — click to retry",
+  "plugin.player.hom_tip": "Several media items have this name"
 }

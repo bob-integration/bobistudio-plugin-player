@@ -116,6 +116,18 @@ window.MXLPlugins["player"] = {
     }
     // Entrée de playlist / média glissé : l'IDENTITÉ (base des médias) d'abord, le chemin en indice.
     const assetTitle = a => a ? ((a.meta||{}).title || a.name || null) : null;
+    // NOM AFFICHÉ d'une entrée (playlist, « Suivant : », chargé) : celui de la FICHE du média (base des
+    // médias), jamais le nom de fichier — qui porte le code du média (`<nom>__<code>.<ext>`, règle du
+    // 2026-10-12) ; à défaut de fiche, le nom de fichier SANS ce code. Le chemin complet reste en infobulle.
+    const mediaName = n => String(n || '').replace(/__(?:[0-9a-f]{8}|[0-9a-f]{6})((?:_[va]\d{1,3}|_proxy)?(?:\.[^./]{1,8})?)$/, '$1');
+    const assetOfEntry = e => e ? ((e.asset && (ml.assets()||[]).find(x=>x.id===e.asset)) || (e.file ? ml.byPath(e.file) : null) || null) : null;
+    const entryName = e => { if(!e) return ''; const a=assetOfEntry(e);
+      return assetTitle(a) || e.title || mediaName(baseName(e.file)) || e.asset || ''; };
+    // Homonymes (plusieurs médias du même nom) : le projet — à défaut nœud · dossier — en petit à côté,
+    // comme dans la bibliothèque (`homonyms` / `name_hint` rendus par la recherche, classe .ml-hom).
+    const homHint = e => { const a=assetOfEntry(e);
+      return (a && a.homonyms > 0 && a.name_hint)
+        ? ` <span class="ml-hom" title="${esc(T('plugin.player.hom_tip','Plusieurs médias portent ce nom'))}">${esc(a.name_hint)}</span>` : ''; };
     function entryOf(m){ const a=m.asset||null;
       return {file:m.path||'', asset:a ? a.id : null, title:assetTitle(a)}; }
     function entryFromPath(f){ const a=ml.byPath(f); return {file:f, asset:a ? a.id : null, title:assetTitle(a)}; }
@@ -198,7 +210,7 @@ window.MXLPlugins["player"] = {
     // Glisser / « Charger » : le conteneur décide (en lecture → le suivant ; sinon chargé au cue).
     async function dropOne(e, retried){
       if(!e || !(e.file||e.asset)){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
-      const name = e.title || baseName(e.file) || e.asset;
+      const name = entryName(e);
       const r=await api('/drop', e); const d=await r.json().catch(()=>({}));
       if(r.status===409 && d.missing && e.asset && !retried){
         toast(T('plugin.player.fetching_toast','« {n} » n\'est pas sur ce nœud : rapatriement (copie vérifiée)…').replace('{n}', name),'info');
@@ -239,7 +251,8 @@ window.MXLPlugins["player"] = {
       const i=(asset && techInfo(asset.tech)) || _finfo[f] || (_files.find(x=>x.path===f)||{}).info;
       const lf=_files.find(x=>x.path===f);
       const sig=f+'|'+(i?1:0)+'|'+(lf?lf.thumb||1:0)+'|'+(asset?asset.id+(asset.thumb&&asset.thumb.v)+asset.updated_at:''); if(sig===_ldSig) return; _ldSig=sig;
-      $('.plb-mv-name').textContent = f ? (asset ? ((asset.meta||{}).title || asset.name) : (S.title || baseName(f))) : T('plugin.player.lib_nothing','Aucun média chargé');
+      $('.plb-mv-name').innerHTML = f ? esc(asset ? ((asset.meta||{}).title || asset.name) : (S.title || mediaName(baseName(f)))) + homHint({file:f, asset:S.asset||null})
+                                     : esc(T('plugin.player.lib_nothing','Aucun média chargé'));
       $('.plb-mv-path').textContent = f && f.includes('/') ? f : '';
       $('.plb-mv-empty').hidden = !!f;
       $('.plb-mv-add').hidden = !f;
@@ -494,9 +507,9 @@ window.MXLPlugins["player"] = {
         const isNext = cur>=0 && pl.length>1 && i===((cur+1)%pl.length);
         const e=effDur(it), airin=air, airout=air+e; air=airout;
         if(it.avail==='missing') tr.classList.add('missing');
-        const nm = it.title || baseName(it.file) || it.asset || '';
+        const nm = entryName(it);
         let cells=`<td class="plb-col-idx">${i+1}</td>`+
-          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file||it.asset||'')}">${esc(nm)}</span>${availTag(it)}</td>`;
+          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file||it.asset||'')}">${esc(nm)}</span>${homHint(it)}${availTag(it)}</td>`;
         PL_COLS.forEach(c=>{ if(!v[c.key]) return;
           if(c.key==='in')   cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="in">${it.in!=null?tc(it.in).slice(0,8):'—'}</span></td>`;
           else if(c.key==='out') cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="out">${it.out!=null?tc(it.out).slice(0,8):'—'}</span></td>`;
@@ -592,7 +605,7 @@ window.MXLPlugins["player"] = {
       const a=plModel().concat(list.map(e=>({file:e.file||'', asset:e.asset||null, title:e.title||null, in:null, out:null, loop:false, pause:false})));
       const d=await (await api('/playlist',{files:a})).json().catch(()=>({}));
       if(d && d.playlist) S.playlist=d.playlist;
-      toast(list.length===1 ? T('plugin.player.added','Ajouté : ')+(list[0].title||baseName(list[0].file)||list[0].asset)
+      toast(list.length===1 ? T('plugin.player.added','Ajouté : ')+entryName(list[0])
                             : T('plugin.player.added_n','{n} médias ajoutés à la playlist').replace('{n}', list.length),'info');
       setTimeout(refresh,250);
     }
@@ -603,7 +616,7 @@ window.MXLPlugins["player"] = {
       if(i==null||i<0){ toast(T('plugin.player.pick_clip','Sélectionnez un clip'),'warning'); return; }
       const r=await api('/plgoto',{index:i, play:!!play});
       if(r.status===409){ const it=(S.playlist||[])[i]||{};
-        toast(T('plugin.player.offline_load','« {n} » n\'est pas sur ce nœud : rapatriement en cours ou hors ligne').replace('{n}', it.title||baseName(it.file)||it.asset||''),'warning');
+        toast(T('plugin.player.offline_load','« {n} » n\'est pas sur ce nœud : rapatriement en cours ou hors ligne').replace('{n}', entryName(it)),'warning');
         if(it.asset){ delete _fetchSt[it.asset]; autoFetch(); } return; }
       setTimeout(refresh,400);
     }
@@ -777,7 +790,8 @@ window.MXLPlugins["player"] = {
       const q=S.queued, box=$('.plb-mv-next'); if(!box) return;
       box.hidden=!q;
       if(!q) return;
-      box.querySelector('.plb-mv-next-name').textContent = q.title || baseName(q.file) || q.asset || '';
+      const nx=box.querySelector('.plb-mv-next-name');
+      nx.innerHTML = esc(entryName(q)) + homHint(q); nx.title = q.file || q.asset || '';
       const fe=box.querySelector('.plb-mv-next-fetch'); if(!fe) return;
       fe.innerHTML = q.avail==='missing' ? availTag(q) : '';
     }

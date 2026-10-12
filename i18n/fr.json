@@ -311,5 +311,6 @@
   "plugin.player.fetch_pct": "{p} %",
   "plugin.player.fetch_done": "copie faite",
   "plugin.player.fetch_failed": "échec — réessayer",
-  "plugin.player.fetch_failed_tip": "Rapatriement en échec : {e} — clic : réessayer"
+  "plugin.player.fetch_failed_tip": "Rapatriement en échec : {e} — clic : réessayer",
+  "plugin.player.hom_tip": "Plusieurs médias portent ce nom"
 }

@@ -369,6 +369,9 @@ MEDIA_EXTS = (".mxf", ".mov", ".mp4", ".mkv", ".avi", ".ts", ".mts", ".m2ts", ".
               ".mpg", ".mpeg", ".m2v", ".gxf", ".dv",
               ".mp3", ".wav", ".aac", ".flac", ".m4a", ".ogg")
 
+_CODE_RE = re.compile(r"__(?:[0-9a-f]{{8}}|[0-9a-f]{{6}})((?:_[va]\d{{1,3}}|_proxy)?(?:\.[^./]{{1,8}})?)$")
+
+
 def _list_files():
     """Liste les fichiers média sous MEDIA_ROOT (récursif), chemins relatifs + taille.
     `recording` : fichier en cours d'enregistrement, lisible en différé (cf. _growing_info)."""
@@ -388,6 +391,9 @@ def _list_files():
                     try: mtime = int(os.path.getmtime(full))
                     except Exception: mtime = 0
                     e = {{"path": os.path.relpath(full, MEDIA_ROOT), "size": size, "mtime": mtime}}
+                    # Libellé (options des macros) : sans le code du média (`<nom>__<code>.<ext>`,
+                    # règle de app/media_naming.py) — la valeur, elle, reste le chemin réel.
+                    e["label"] = _CODE_RE.sub(r"\1", e["path"])
                     inf = _info_cached(full)
                     if inf is not None:
                         e["info"] = inf

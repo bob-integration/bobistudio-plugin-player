@@ -1,7 +1,12 @@
 {
-  "version": "0.39.4",
+  "version": "0.40.0",
   "date": "2026-10-12",
   "changes": {
+    "★ Noms de médias : celui de la fiche, homonymes signalés (0.40.0)": [
+      "★ Playlist, « Suivant : » et média chargé affichent le NOM DE LA FICHE du média (base des médias), jamais le nom de fichier — qui porte désormais le code du média (`<nom>__<code>.<ext>`, règle du 2026-10-12) ; sans fiche, le nom de fichier sans ce code. Chemin complet en infobulle.",
+      "★ Homonymes (plusieurs médias du même nom) : le projet — à défaut nœud · dossier — en petit à côté du nom, comme dans la bibliothèque.",
+      "Macros « Charger un média » : la liste des fichiers montre le nom sans code (la valeur reste le chemin réel)."
+    ],
     "Avancement du rapatriement (0.39.4)": [
       "Une ligne de playlist (et la ligne « Suivant : ») dont le média se rapatrie affiche une barre fine et « 43 % · 1:20 restantes » pendant la copie, « vérification… » pendant le contrôle d'empreinte, puis se recharge comme avant. Le rapatriement est une tâche SUIVIE de l'orchestrateur (POST /api/media/fetch → {job}, GET /api/media/fetch/<job> → état, octets, débit mesuré, temps restant), interrogée au plus une fois par seconde et plus du tout au démontage ; deux demandes pour la même copie rejoignent la même tâche. Échec : « échec — réessayer » (la raison dans l'infobulle), clic pour relancer."
     ],
