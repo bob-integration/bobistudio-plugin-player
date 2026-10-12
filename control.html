@@ -193,10 +193,18 @@
       </div>
 
       <!-- Sortie OSD : désactivée par défaut (aucun rendu, aucun flux) -->
+      <!-- Réglage qu'on ne touche presque jamais : une ligne d'état, le détail dans une fenêtre. -->
       <div class="plb-panel plb-osd-panel" data-on="0">
         <div class="plb-panel-head"><span data-i18n="plugin.player.osd_title">Sortie OSD</span>
-          <label class="switch" data-i18n-title="plugin.player.osd_on_tip" title="Flux vidéo supplémentaire : la sortie du player avec les informations incrustées">
-            <input type="checkbox" class="plb-osd-on"><span class="slider"></span></label></div>
+          <span class="plb-osd-state"></span>
+          <button type="button" class="btn plb-osd-open" data-i18n="plugin.player.osd_open">Réglages…</button></div>
+        <dialog class="plb-osd-dlg">
+        <div class="plb-rt-head"><span data-i18n="plugin.player.osd_title">Sortie OSD</span>
+          <span class="plb-rt-acts">
+            <label class="switch" data-i18n-title="plugin.player.osd_on_tip" title="Flux vidéo supplémentaire : la sortie du player avec les informations incrustées">
+              <input type="checkbox" class="plb-osd-on"><span class="slider"></span></label>
+            <button type="button" class="btn plb-osd-close" data-i18n="plugin.player.route_close">Fermer</button>
+          </span></div>
         <div class="plb-osd-body">
           <div class="plb-osd-row">
             <label><span data-i18n="plugin.player.osd_res">Définition</span>
@@ -223,6 +231,7 @@
           <div class="plb-osd-others" hidden></div>
         </div>
         <div class="plb-osd-stats"></div>
+        </dialog>
       </div>
 
     </div>

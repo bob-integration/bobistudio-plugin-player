@@ -1,7 +1,10 @@
 {
-  "version": "0.39.0",
-  "date": "2026-10-11",
+  "version": "0.39.1",
+  "date": "2026-10-12",
   "changes": {
+    "Réglages de la sortie OSD dans une fenêtre (0.39.1)": [
+      "Réglage rarement touché : la colonne ne montre plus qu'une ligne « Sortie OSD · active/désactivée » avec « Réglages… » ; activation, définition, seuils, éléments, préréglages et mesure passent dans une fenêtre (plus large : la colonne Taille des éléments redevient visible)."
+    ],
     "★ Glisser = charger, playlists par identité, sortie OSD (0.39.0)": [
       "★ GLISSER un média de la bibliothèque sur le player le CHARGE, calé sur sa première image (nouvel endpoint /drop, aussi pour « Charger » et le double-clic). Règle d'antenne : EN LECTURE rien n'est coupé — le média devient le SUIVANT (inséré après le clip courant en playlist ; hors playlist, « Suivant : … » avec Annuler, /queue), et prend l'antenne à la fin du clip par la tête armée, sans trou. Plusieurs médias sélectionnés et glissés (x-bobi-media-list / x-bobi-assets) : ajoutés à la playlist, le seul geste qui en crée une ; « + Playlist » est proposé sur une sélection (multi).",
       "★ PLAYLISTS PAR IDENTITÉ : une entrée désigne le média (`asset`, identité de la base, lue par le player dans le sidecar .xml de son volume) ; `file` n'est plus qu'un indice. Au chargement, la copie présente sur le nœud fait foi : la playlist survit au déplacement d'un fichier et à l'import du projet sur un autre serveur. Ligne sans copie ici : « rapatriement… » (la console demande /api/media/fetch, copie vérifiée, une à la fois) ou « hors ligne » (clic : réessayer) ; l'enchaînement automatique la SAUTE, /plgoto répond 409 `missing`. Reprise douce : un chemin dont le fichier porte une identité la prend, un chemin inconnu reste un chemin. Playlists enregistrées en version 2 (identité + indice).",

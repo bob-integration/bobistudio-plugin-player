@@ -416,7 +416,14 @@
     padding:4px 8px; border-radius:6px; background:var(--accent-soft); }
 .plb-mv-next .btn { font-size:0.85em; padding:2px 8px; min-height:0; margin-left:auto; }
 /* ── Sortie OSD ── */
-.plb-osd-body { padding:8px 12px; display:flex; flex-direction:column; gap:8px; font-size:0.82em; }
+/* Sortie OSD : une ligne d'état dans la colonne, les réglages dans une fenêtre (réglage rare). */
+.plb-osd-state { margin-left:auto; font-size:0.8em; color:var(--text-muted); }
+.plb-osd-panel[data-on="1"] .plb-osd-state { color:var(--status-running-fg); }
+.plb-osd-open { font-size:0.9em; padding:3px 9px; min-height:0; }
+.plb-osd-dlg { margin:auto; background:var(--bg-elev); color:var(--text); border:1px solid var(--border);
+    border-radius:var(--radius, 8px); padding:14px; width:min(92vw, 640px); }
+.plb-osd-dlg::backdrop { background:rgba(0,0,0,0.45); }
+.plb-osd-body { padding:8px 0; display:flex; flex-direction:column; gap:8px; font-size:0.82em; }
 .plb-osd-row { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
 .plb-osd-row input[type=number] { width:4.5em; }
 .plb-osd-scroll { overflow-x:auto; }

@@ -300,5 +300,8 @@
   "type.player.label": "Player",
   "type.player.wire.produces.2": "Clip TC",
   "type.player.wire.produces.3": "On-air TC",
-  "type.player.wire.produces.4": "Monitoring"
+  "type.player.wire.produces.4": "Monitoring",
+  "plugin.player.osd_open": "Settings…",
+  "plugin.player.osd_state_on": "on",
+  "plugin.player.osd_state_off": "off"
 }

@@ -772,6 +772,7 @@ window.MXLPlugins["player"] = {
     function renderOsd(){
       const o=S.osd; if(!o) return;
       const panel=$('.plb-osd-panel'); panel.dataset.on = o.enabled ? '1' : '0';
+      $('.plb-osd-state').textContent = o.enabled ? T('plugin.player.osd_state_on','active') : T('plugin.player.osd_state_off','désactivée');
       const set=(sel, prop, v)=>{ const n=$(sel); if(n && document.activeElement!==n && Date.now()-_osdBusy>1000) n[prop]=v; };
       set('.plb-osd-on','checked',!!o.enabled); set('.plb-osd-res','value',o.res||'full');
       set('.plb-osd-frames','checked',!!o.frames); set('.plb-osd-warn','value',o.warn_s); set('.plb-osd-alert','value',o.alert_s);
@@ -791,6 +792,9 @@ window.MXLPlugins["player"] = {
     $('.plb-osd-warn').onchange=e=>osdPost({warn_s:parseFloat(e.target.value)||0});
     $('.plb-osd-alert').onchange=e=>osdPost({alert_s:parseFloat(e.target.value)||0});
     buildOsd();
+    const osdDlg=$('.plb-osd-dlg');
+    $('.plb-osd-open').onclick=()=>{ if(!osdDlg.open) osdDlg.showModal(); };
+    $('.plb-osd-close').onclick=()=>osdDlg.close();
     // Préréglages : mécanisme générique du cœur (/api/plugins/player/presets, portée globale) — une
     // mise en page se rappelle sur n'importe quel player, et par macro (`osd_recall`).
     // Contenu : {kind:'osd', reglages:{'/osd': <mise en page>}} — sans `enabled` ni `lang`.

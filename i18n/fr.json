@@ -300,5 +300,8 @@
   "type.player.label": "Player",
   "type.player.wire.produces.2": "TC clip",
   "type.player.wire.produces.3": "TC antenne",
-  "type.player.wire.produces.4": "Monitoring"
+  "type.player.wire.produces.4": "Monitoring",
+  "plugin.player.osd_open": "Réglages…",
+  "plugin.player.osd_state_on": "active",
+  "plugin.player.osd_state_off": "désactivée"
 }
