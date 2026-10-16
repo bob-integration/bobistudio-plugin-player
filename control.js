@@ -119,7 +119,10 @@ window.MXLPlugins["player"] = {
     // NOM AFFICHÉ d'une entrée (playlist, « Suivant : », chargé) : celui de la FICHE du média (base des
     // médias), jamais le nom de fichier — qui porte le code du média (`<nom>__<code>.<ext>`, règle du
     // 2026-10-12) ; à défaut de fiche, le nom de fichier SANS ce code. Le chemin complet reste en infobulle.
-    const mediaName = n => String(n || '').replace(/__(?:[0-9a-f]{8}|[0-9a-f]{6})((?:_[va]\d{1,3}|_proxy)?(?:\.[^./]{1,8})?)$/, '$1');
+    // Sans le code du média ; la clé de VERSION dite entre parenthèses (`clip__a1b2c3_h264.mp4` →
+    // « clip.mp4 (h264) »). Même règle que app/media_naming.py.
+    const mediaName = n => String(n || '').replace(/__(?:[0-9a-f]{8}|[0-9a-f]{6})(?:(_[va]\d{1,3}|_proxy)|_([a-z][a-z0-9]{0,15}))?(\.[^./]{1,8})?$/,
+      (m0, t, v, x) => (t || '') + (x || '') + (v ? ' (' + v + ')' : ''));
     const assetOfEntry = e => e ? ((e.asset && (ml.assets()||[]).find(x=>x.id===e.asset)) || (e.file ? ml.byPath(e.file) : null) || null) : null;
     const entryName = e => { if(!e) return ''; const a=assetOfEntry(e);
       return assetTitle(a) || e.title || mediaName(baseName(e.file)) || e.asset || ''; };

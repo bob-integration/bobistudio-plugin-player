@@ -369,7 +369,13 @@ MEDIA_EXTS = (".mxf", ".mov", ".mp4", ".mkv", ".avi", ".ts", ".mts", ".m2ts", ".
               ".mpg", ".mpeg", ".m2v", ".gxf", ".dv",
               ".mp3", ".wav", ".aac", ".flac", ".m4a", ".ogg")
 
-_CODE_RE = re.compile(r"__(?:[0-9a-f]{{8}}|[0-9a-f]{{6}})((?:_[va]\d{{1,3}}|_proxy)?(?:\.[^./]{{1,8}})?)$")
+# Code du média et clé de VERSION (`clip__a1b2c3_h264.mp4`, règle de app/media_naming.py) : le
+# libellé garde le nom, et dit la version entre parenthèses — « clip.mp4 (h264) ».
+_CODE_RE = re.compile(r"__(?:[0-9a-f]{{8}}|[0-9a-f]{{6}})(?:(_[va]\d{{1,3}}|_proxy)|_([a-z][a-z0-9]{{0,15}}))?(\.[^./]{{1,8}})?$")
+
+
+def _media_label(path):
+    return _CODE_RE.sub(lambda m: (m.group(1) or "") + (m.group(3) or "") + (" (%s)" % m.group(2) if m.group(2) else ""), path)
 
 
 def _list_files():
@@ -393,7 +399,7 @@ def _list_files():
                     e = {{"path": os.path.relpath(full, MEDIA_ROOT), "size": size, "mtime": mtime}}
                     # Libellé (options des macros) : sans le code du média (`<nom>__<code>.<ext>`,
                     # règle de app/media_naming.py) — la valeur, elle, reste le chemin réel.
-                    e["label"] = _CODE_RE.sub(r"\1", e["path"])
+                    e["label"] = _media_label(e["path"])
                     inf = _info_cached(full)
                     if inf is not None:
                         e["info"] = inf

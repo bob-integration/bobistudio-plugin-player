@@ -1,7 +1,12 @@
 {
-  "version": "0.40.0",
-  "date": "2026-10-12",
+  "version": "0.40.1",
+  "date": "2026-10-16",
   "changes": {
+    "Versions d'un média (0.40.1)": [
+      "Un média a désormais des VERSIONS sous une seule fiche (original, transcodages : `clip__a1b2c3_h264.mp4`). « Charger » un média de la bibliothèque charge sa version PAR DÉFAUT (rapatriée au besoin) ; une version précise se charge depuis la fiche (Infos → Versions) ou par la macro « Charger un média dans un conteneur » de la base des médias.",
+      "Liste des fichiers (macros « Charger un fichier ») : le nom sans code, la clé de version entre parenthèses — « clip.mp4 (h264) ».",
+      "REDÉPLOIEMENT du conteneur requis pour le libellé des fichiers ; l'interface suit sans redéploiement."
+    ],
     "★ Noms de médias : celui de la fiche, homonymes signalés (0.40.0)": [
       "★ Playlist, « Suivant : » et média chargé affichent le NOM DE LA FICHE du média (base des médias), jamais le nom de fichier — qui porte désormais le code du média (`<nom>__<code>.<ext>`, règle du 2026-10-12) ; sans fiche, le nom de fichier sans ce code. Chemin complet en infobulle.",
       "★ Homonymes (plusieurs médias du même nom) : le projet — à défaut nœud · dossier — en petit à côté du nom, comme dans la bibliothèque.",
