@@ -137,6 +137,8 @@
   "plugin.player.monitor_tip": "WebRTC monitor dedicated to this player",
   "plugin.player.mute_tip": "Mute: cuts this output on air",
   "plugin.player.mv_add": "+ Add to playlist",
+  "plugin.player.mv_fiche": "Full record…",
+  "plugin.player.mv_path": "Path",
   "plugin.player.mv_empty": "Pick a media in the library below: double-click to load it.",
   "plugin.player.mv_video": "Video",
   "plugin.player.next_clear": "Cancel",

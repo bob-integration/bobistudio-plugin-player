@@ -314,6 +314,13 @@
 .plb-mv-facts dt { color:var(--text-muted); }
 .plb-mv-facts dd { margin:0; font-family:var(--font-mono); font-variant-numeric:tabular-nums; color:var(--text); }
 .plb-mv-empty { font-size:0.85em; color:var(--text-muted); }
+.plb-mv-infos { display:flex; flex-direction:column; gap:6px; margin-top:8px; padding:8px 10px; border:1px solid var(--border-soft); border-radius:var(--radius-small); }
+.plb-mv-infos[hidden] { display:none; }
+.plb-mv-pathlbl { font-size:0.72em; text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted); }
+.plb-mv-url { display:flex; gap:8px; flex-wrap:wrap; }
+.plb-mv-url .plb-file { flex:1 1 240px; min-width:0; background:var(--bg-input); color:var(--text); border:1px solid var(--border-soft);
+    border-radius:var(--radius-small); padding:7px 10px; }
+.plb-mv-fiche { align-self:flex-start; }
 .plb-mv-acts { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; }
 .plb-mv-acts .plb-net-copy { margin-left:0; }
 

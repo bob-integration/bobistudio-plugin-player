@@ -1,7 +1,12 @@
 {
-  "version": "0.40.1",
+  "version": "0.41.0",
   "date": "2026-10-16",
   "changes": {
+    "Chemin rangé dans « Infos… » (0.41.0)": [
+      "Le champ chemin / adresse (« clip.mp4 · sous-dossier/clip.mp4 · http(s)://… »), avec Charger et + Playlist, n'occupe plus la zone principale : il est rangé dans la fiche du média chargé, derrière le bouton « Infos… » (qui est maintenant toujours affiché), avec le chemin complet du média chargé et, pour un média de la base, « Fiche complète… ».",
+      "Le drapeau `ui.own_library` est retiré du manifeste : plus personne ne le lit (la bibliothèque de clips de la rubrique Médias n'existe plus).",
+      "Interface seule : aucun redéploiement du conteneur n'est nécessaire pour le voir."
+    ],
     "Versions d'un média (0.40.1)": [
       "Un média a désormais des VERSIONS sous une seule fiche (original, transcodages : `clip__a1b2c3_h264.mp4`). « Charger » un média de la bibliothèque charge sa version PAR DÉFAUT (rapatriée au besoin) ; une version précise se charge depuis la fiche (Infos → Versions) ou par la macro « Charger un média dans un conteneur » de la base des médias.",
       "Liste des fichiers (macros « Charger un fichier ») : le nom sans code, la clé de version entre parenthèses — « clip.mp4 (h264) ».",

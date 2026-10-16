@@ -117,21 +117,25 @@
           <img class="plb-mv-thumb" alt="" hidden>
           <div class="plb-mv-body">
             <div class="plb-mv-name" data-i18n="plugin.player.lib_nothing">Aucun média chargé</div>
-            <div class="plb-mv-path"></div>
             <dl class="plb-mv-facts"></dl>
             <div class="plb-mv-empty" data-i18n="plugin.player.mv_empty">Choisissez un média dans la bibliothèque, en bas : double-clic pour le charger.</div>
             <div class="plb-mv-acts">
               <button type="button" class="btn plb-mv-add" data-i18n="plugin.player.mv_add" hidden>+ Ajouter à la playlist</button>
-              <button type="button" class="btn plb-mv-thumbbtn" data-i18n="plugin.player.info_btn" hidden>Infos…</button>
+              <button type="button" class="btn plb-mv-thumbbtn" data-i18n="plugin.player.info_btn" aria-expanded="false">Infos…</button>
             </div>
             <div class="plb-mv-next" hidden>
               <span data-i18n="plugin.player.next_lbl">Suivant :</span> <b class="plb-mv-next-name"></b><span class="plb-mv-next-fetch"></span>
               <button type="button" class="btn plb-mv-next-clear" data-i18n="plugin.player.next_clear">Annuler</button>
             </div>
-            <div class="plb-mv-url">
-              <input class="plb-file" data-i18n-ph="plugin.player.file_ph" placeholder="clip.mp4 · sous-dossier/clip.mp4 · http(s)://…">
-              <button type="button" class="plb-load btn" data-i18n="plugin.player.load">Charger</button>
-              <button type="button" class="plb-add btn" data-i18n="plugin.player.lib_add">+ Playlist</button>
+            <div class="plb-mv-infos" hidden>
+              <div class="plb-mv-pathlbl" data-i18n="plugin.player.mv_path">Chemin</div>
+              <div class="plb-mv-path"></div>
+              <div class="plb-mv-url">
+                <input class="plb-file" data-i18n-ph="plugin.player.file_ph" placeholder="clip.mp4 · sous-dossier/clip.mp4 · http(s)://…">
+                <button type="button" class="plb-load btn" data-i18n="plugin.player.load">Charger</button>
+                <button type="button" class="plb-add btn" data-i18n="plugin.player.lib_add">+ Playlist</button>
+              </div>
+              <button type="button" class="btn plb-mv-fiche" data-i18n="plugin.player.mv_fiche" hidden>Fiche complète…</button>
             </div>
           </div>
         </div>

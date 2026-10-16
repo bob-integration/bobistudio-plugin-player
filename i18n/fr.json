@@ -137,6 +137,8 @@
   "plugin.player.monitor_tip": "Monitor WebRTC dédié à ce player",
   "plugin.player.mute_tip": "Mute : coupe cette sortie à l'antenne",
   "plugin.player.mv_add": "+ Ajouter à la playlist",
+  "plugin.player.mv_fiche": "Fiche complète…",
+  "plugin.player.mv_path": "Chemin",
   "plugin.player.mv_empty": "Choisissez un média dans la bibliothèque, en bas : double-clic pour le charger.",
   "plugin.player.mv_video": "Vidéo",
   "plugin.player.next_clear": "Annuler",

@@ -243,7 +243,10 @@ window.MXLPlugins["player"] = {
       const n=(S.playlist||[]).length; $('.plb-view-n').textContent = n ? '('+n+')' : '';
     }
     $('.plb-mv-add').onclick=()=>{ if(S.file) addEntries([{file:S.file, asset:S.asset||null, title:S.title||null}]); };
-    $('.plb-mv-thumbbtn').onclick=e=>{ if(e.currentTarget.dataset.aid) ml.openInfo(e.currentTarget.dataset.aid); };
+    // « Infos… » ouvre la fiche du média chargé : son chemin et le champ de chargement par chemin ou
+    // adresse (qui n'occupent plus la zone principale), et la fiche complète de la base si le média y est.
+    $('.plb-mv-thumbbtn').onclick=e=>{ const p=$('.plb-mv-infos'); p.hidden=!p.hidden; e.currentTarget.setAttribute('aria-expanded', String(!p.hidden)); };
+    $('.plb-mv-fiche').onclick=e=>{ if(e.currentTarget.dataset.aid) ml.openInfo(e.currentTarget.dataset.aid); };
     // Vignette d'un fichier HORS base (récents, adresse) : celle du volume, calculée par le player.
     function thumbUrl(f, v){ return `/api/containers/${vmid}/plugin/thumb?file=${encodeURIComponent(f)}${v?'&v='+encodeURIComponent(v):''}`; }
     // Vue Média : fiche du média chargé.
@@ -256,7 +259,7 @@ window.MXLPlugins["player"] = {
       const sig=f+'|'+(i?1:0)+'|'+(lf?lf.thumb||1:0)+'|'+(asset?asset.id+(asset.thumb&&asset.thumb.v)+asset.updated_at:''); if(sig===_ldSig) return; _ldSig=sig;
       $('.plb-mv-name').innerHTML = f ? esc(asset ? ((asset.meta||{}).title || asset.name) : (S.title || mediaName(baseName(f)))) + homHint({file:f, asset:S.asset||null})
                                      : esc(T('plugin.player.lib_nothing','Aucun média chargé'));
-      $('.plb-mv-path').textContent = f && f.includes('/') ? f : '';
+      $('.plb-mv-path').textContent = f || '—';
       $('.plb-mv-empty').hidden = !!f;
       $('.plb-mv-add').hidden = !f;
       const facts=[];
@@ -271,7 +274,7 @@ window.MXLPlugins["player"] = {
       const im=$('.plb-mv-thumb');
       const thumbOk = f && !/^https?:/.test(f) && (!i || i.width);
       if(thumbOk){ im.src = asset ? ml.assetThumb(asset) : thumbUrl(f, lf && lf.thumb); im.hidden=false; } else im.hidden=true;
-      const ib=$('.plb-mv-thumbbtn'); ib.hidden = !asset; ib.dataset.aid = asset ? asset.id : '';
+      const ib=$('.plb-mv-fiche'); ib.hidden = !asset; ib.dataset.aid = asset ? asset.id : '';
       if(f && !i && !asset && !/^https?:/.test(f)) api('/media_info',{files:[f]}).then(r=>r.json()).then(d=>{ Object.assign(_finfo,d.info||{}); _ldSig=''; renderLoaded(); }).catch(()=>{});
     }
 

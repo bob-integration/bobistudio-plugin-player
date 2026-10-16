@@ -8,6 +8,8 @@ Depuis la bibliothèque (en bas de la page ; sélection au clic sur la ligne, Ct
 
 **Règle d'antenne** : si le player est **en lecture**, rien n'est coupé — le média glissé (ou chargé) devient le **suivant** : inséré après le clip courant en playlist, ou affiché « Suivant : … » hors playlist (bouton **Annuler**), et il prend l'antenne à la fin du clip courant, sans trou. À l'arrêt, en pause ou au cue, il est chargé directement.
 
+Le bouton **Infos…** de la fiche du média chargé déplie son **chemin complet** et le champ de chargement par **chemin ou adresse** (`sous-dossier/clip.mp4`, `http(s)://…`) avec **Charger** et **+ Playlist** ; pour un média de la base, **Fiche complète…** ouvre sa fiche.
+
 Plusieurs médias **sélectionnés** puis glissés ensemble (ou **+ Playlist** sur la sélection) sont **ajoutés à la playlist** — c'est le seul geste qui en crée une.
 
 Un média sans copie sur ce nœud est d'abord **rapatrié** (copie vérifiée par la base des médias).
