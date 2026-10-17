@@ -1,7 +1,11 @@
 {
-  "version": "0.41.4",
+  "version": "0.41.5",
   "date": "2026-10-17",
   "changes": {
+    "Aide : lecture synchrone (0.41.5)": [
+      "L'aide du player décrit le mode « lecture synchrone » : le player est piloté par le groupe ; un geste de transport fait sur le player le fait sortir du mode ; sa console l'annonce.",
+      "Aide seule : aucun redéploiement nécessaire."
+    ],
     "Paires fill / key de la lecture synchrone (0.41.4)": [
       "Une tête préparée en mode synchrone mesure, après sa première image, le temps de remplir sa file (≈ 12 images en HD) : `full` et `decode_fps` (vitesse de décodage LIBRE, la tête n'étant pas à l'antenne). L'orchestrateur ne lance une paire fill / key que sur deux files pleines, et la refuse si un clip se décode moins vite que la cadence.",
       "`GET /sync` publie aussi le format de sortie (dimensions, chroma, profondeur, cadence, balayage), la taille de file et `fresh_fps` (images neuves par seconde réellement écrites) : une paire exige le même format et aucune image répétée.",

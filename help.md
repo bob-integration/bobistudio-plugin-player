@@ -68,6 +68,13 @@ Plusieurs players ordinaires peuvent être réunis en **groupe de lecture** (pag
 
 La console d'un player membre affiche « Sortie B du groupe … » : pilotez-la depuis le groupe.
 
+## Lecture synchrone
+
+Un player peut aussi être un **canal** d'une **lecture synchrone** (page **Médias → Lecture synchrone**) : plusieurs players lisent **ensemble**, à l'image près, chacun son clip de la ligne. C'est alors le **groupe** qui le pilote : il prépare ses clips à l'avance et lui envoie chaque commande pour un instant commun.
+
+- Un geste de transport fait **sur le player lui-même** (Play, Pause, recherche, chargement…, depuis sa console ou ses macros) le **fait sortir** de la lecture synchrone : il est repris en main, et le groupe le signale (« repris en main » + alerte).
+- La console d'un player membre affiche « Canal A de la lecture synchrone … » : pilotez-le depuis le groupe.
+
 ## Marques In/Out et boucle de plage
 
 **In** et **Out** posent des points sur le clip en cours (sans argument = position courante).
