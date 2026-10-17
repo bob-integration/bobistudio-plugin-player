@@ -314,5 +314,7 @@
   "plugin.player.fetch_done": "copie faite",
   "plugin.player.fetch_failed": "échec — réessayer",
   "plugin.player.fetch_failed_tip": "Rapatriement en échec : {e} — clic : réessayer",
-  "plugin.player.hom_tip": "Plusieurs médias portent ce nom"
+  "plugin.player.hom_tip": "Plusieurs médias portent ce nom",
+  "type.player.cfg.audio_route.label": "Routage audio au démarrage",
+  "type.player.cfg.audio_route.help": "Pour chacun des 8 canaux de sortie, le n° du canal SOURCE (1 = 1re piste ; les canaux des pistes sont numérotés à la suite), séparés par des virgules ; 0 = silence. Ex. « 9,10,11,12,13,14,15,16 » pour sortir les pistes 9 à 16 d'un MXF à 16 pistes. Défaut 1,2,3,4,5,6,7,8. Se règle aussi à chaud depuis l'interface du lecteur et par macro."
 }
