@@ -1,7 +1,11 @@
 {
-  "version": "0.41.0",
-  "date": "2026-10-16",
+  "version": "0.41.1",
+  "date": "2026-10-17",
   "changes": {
+    "Boutons de transport en symboles texte (0.41.1)": [
+      "Sur iPad, Début, Pause et Fin (⏮ ⏸ ⏭) s'affichaient en emoji couleur (carrés bleus), à côté des autres boutons en traits simples : chaque symbole du transport et de Prev/Next demande désormais sa forme texte (U+FE0E).",
+      "Interface seule : aucun redéploiement du conteneur n'est nécessaire."
+    ],
     "Chemin rangé dans « Infos… » (0.41.0)": [
       "Le champ chemin / adresse (« clip.mp4 · sous-dossier/clip.mp4 · http(s)://… »), avec Charger et + Playlist, n'occupe plus la zone principale : il est rangé dans la fiche du média chargé, derrière le bouton « Infos… » (qui est maintenant toujours affiché), avec le chemin complet du média chargé et, pour un média de la base, « Fiche complète… ».",
       "Le drapeau `ui.own_library` est retiré du manifeste : plus personne ne le lit (la bibliothèque de clips de la rubrique Médias n'existe plus).",
