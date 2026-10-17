@@ -318,5 +318,6 @@
   "type.player.cfg.audio_route.label": "Routage audio au démarrage",
   "type.player.cfg.audio_route.help": "Pour chacun des 8 canaux de sortie, le n° du canal SOURCE (1 = 1re piste ; les canaux des pistes sont numérotés à la suite), séparés par des virgules ; 0 = silence. Ex. « 9,10,11,12,13,14,15,16 » pour sortir les pistes 9 à 16 d'un MXF à 16 pistes. Défaut 1,2,3,4,5,6,7,8. Se règle aussi à chaud depuis l'interface du lecteur et par macro.",
   "plugin.player.group_banner": "Sortie {l} du groupe de lecture « {n} » : le groupe la charge et la lance — pilotez-la depuis le groupe.",
-  "plugin.player.group_open": "Ouvrir le groupe"
+  "plugin.player.group_open": "Ouvrir le groupe",
+  "plugin.player.sync_banner": "Canal {l} de la lecture synchrone « {n} » : un geste de transport ici le fait sortir de la lecture commune — pilotez-le depuis le groupe."
 }

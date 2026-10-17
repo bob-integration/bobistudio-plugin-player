@@ -53,6 +53,16 @@ window.MXLPlugins["player"] = {
         .replace('{l}', g.letter).replace('{n}', g.name);
       b.hidden = false;
     }).catch(() => {});
+    // Canal d'une LECTURE SYNCHRONE (app/sync_groups.py) : un geste de transport ici fait SORTIR ce player de
+    // la lecture commune (il est repris en main, et le groupe le signale) — l'exploitant doit le savoir avant.
+    fetch(`/api/sync_groups/member/${vmid}`).then(r => r.ok ? r.json() : null).then(d => {
+      const g = d && d.group, b = $('.plb-group-banner');
+      if (!g || !b) return;
+      $('.plb-group-text').textContent = T('plugin.player.sync_banner', 'Canal {l} de la lecture synchrone « {n} » : un geste de transport ici le fait sortir de la lecture commune — pilotez-le depuis le groupe.')
+        .replace('{l}', g.letter).replace('{n}', g.name);
+      const a = $('.plb-group-link'); if (a) a.href = '/medias#syncplay';
+      b.hidden = false;
+    }).catch(() => {});
 
     // ── état local ──────────────────────────────────────────────────────
     let S = {};                       // dernier /state

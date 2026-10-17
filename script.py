@@ -1687,6 +1687,9 @@ def _antenna_after_locked(idx):
 def _native_restart():
     """Pendant natif de restart() : nouvelle tête à la position demandée, mise à l'antenne. La
     sortie ne s'interrompt pas : l'élément tient la dernière image jusqu'à la 1re trame neuve."""
+    if _sync["on"]:
+        # Un rechargement ordinaire pendant une lecture synchrone : reprise en main du player.
+        _sync_leave("restart")
     with state_lock:
         f, seek, speed = state["file"], state["seek"], state["speed"]
         ip, op, idx = state["in_point"], state["out_point"], state["pl_index"]
@@ -1878,9 +1881,12 @@ def _native_sync():
         if _nat.get("monitor"):
             _set("monitor-route", mon)
         _set("antenna-mode", amode)
-        _set("hold-black", bool(ea == "black" and eof))
-        if _nat["restarting"]:
-            pass
+        sync_on = _sync["on"]
+        if not sync_on:
+            _set("hold-black", bool(ea == "black" and eof))
+        if _nat["restarting"] or sync_on:
+            # Mode synchrone : pause, cue, noir et vitesse viennent des commandes DATÉES.
+            sent.pop("paused", None); sent.pop("_cue", None); sent.pop("hold-black", None)
         elif cue:
             if not sent.get("_cue"):
                 po.set_property("paused", False); sent["paused"] = False
@@ -1921,6 +1927,22 @@ def _native_sync():
         engine["atracks"] = [{{"sink": None, "ch": c}} for c in tracks]
         # Bascule faite par l'élément vers la tête armée.
         act = po.get_property("active-deck")
+        if sync_on:
+            # Bascules DATÉES : l'état du player suit la tête à l'antenne ; on ne garde que les
+            # têtes de la lecture synchrone (le contrôleur retire les autres par /sync/drop).
+            if act != _nat["active"]:
+                _nat["active"] = act
+                with metrics_lock:
+                    metrics["eof"] = False
+                    metrics["has_video"] = _nat["decks"].get(act, {{}}).get("video", False)
+            with _sync["lock"]:
+                gone = [n for n in _sync["dead"] if n != act]
+                _sync["dead"] -= set(gone)
+            for n in gone:
+                if n in _nat["decks"] and n not in _sync["retiring"]:
+                    _sync["retiring"].add(n)
+                    threading.Thread(target=_sync_retire, args=(n,), daemon=True).start()
+            continue
         if act and act != _nat["active"]:
             _native_on_switch(act)
         # Fin de clip SANS tête armée prête : l'action de fin classique (_handle_eof).
@@ -1976,6 +1998,215 @@ def _native_follow_growing():
 def _native_antenna_reset():
     if _nat["po"] is not None:
         _nat["po"].set_property("antenna-reset", True)
+
+
+# ─── LECTURE SYNCHRONE (groupe de players, app/sync_groups.py ; docs/reference/SYNC_PLAY.md) ────
+# Plusieurs players lisent ENSEMBLE : même image au même créneau de grille, audio compris. Le
+# contrôleur choisit un instant de grille commun dans le futur et envoie à chaque player la MÊME
+# ancre de présentation (instant TAI, temps média, vitesse) ; l'élément l'applique au créneau dit,
+# et une commande arrivée en retard RATTRAPE sur la grille au lieu de glisser (propriété `schedule`
+# de bobiplayout, image média ≥ 0.28). Ici on ne fait que :
+#   · préparer des têtes à l'avance (/sync/prepare : décodeur ouvert, file pleine, rien à l'antenne) ;
+#   · relayer les commandes datées (/sync/at) après avoir vérifié l'instant contre NOTRE horloge
+#     (CLOCK_TAI, celle de libmxl) — un instant hors fenêtre est REFUSÉ et dit pourquoi ;
+#   · publier le témoin de l'élément (/sync) : index de grille, image écrite, retard en images.
+# En mode synchrone, le player ne décide plus rien : ni armement de la suite, ni action de fin
+# (une tête finie TIENT sa dernière image), ni pause / cue / noir recopiés de son état. Toute
+# commande de transport ordinaire (console, macro du player) le fait SORTIR du mode — reprise en
+# main explicite, que le contrôleur constate (`left`) et signale.
+# `dead` : têtes à retirer dès qu'elles ne sont plus à l'antenne (celles d'avant le mode synchrone,
+# les têtes oubliées par /sync/drop, celle qu'une nouvelle préparation de la même clé remplace).
+# Jamais « toute tête inconnue » : une tête en cours d'ouverture n'a pas encore de nom connu ici.
+_sync = {{"on": False, "group": None, "since": 0.0, "left": None, "decks": {{}}, "lock": threading.Lock(),
+         "retiring": set(), "dead": set()}}
+SYNC_MAX_AHEAD_S = 60.0     # un instant plus lointain trahit une horloge en désaccord, pas une commande
+SYNC_MAX_LATE_S = 5.0       # plus ancien : refusé (le rattrapage viderait la tête au lieu de la lire)
+SYNC_MAX_DECKS = 3          # têtes gardées en mode synchrone : courante, ligne suivante, recherche
+# Gestes de transport qui reprennent le player en main (sortie du mode synchrone).
+_SYNC_TAKEOVER = {{"/play", "/pause", "/loop", "/seek", "/chase_live", "/file", "/drop", "/cue", "/speed", "/step",
+                  "/in", "/out", "/clearmarks", "/rangeloop", "/plgoto", "/plnext", "/plprev", "/loadlist"}}
+
+
+def _tai_ns():
+    """CLOCK_TAI : l'horloge que libmxl lit pour la grille (Clock::TAI). Jamais CLOCK_REALTIME —
+    sur un nœud 2110 elle porte du TAI, ailleurs de l'UTC : 37 s d'écart selon le nœud."""
+    return time.clock_gettime_ns(time.CLOCK_TAI)
+
+
+def _sync_capable():
+    po = _nat.get("po")
+    return po is not None and po.find_property("schedule") is not None
+
+
+def _sync_retire(name):
+    try:
+        _native_remove_deck(name)
+    finally:
+        _sync["retiring"].discard(name)
+
+
+def _sync_enter(group):
+    with _sync["lock"]:
+        first = not _sync["on"]
+        _sync.update(on=True, group=group, left=None)
+        if first:
+            _sync["since"] = time.time()
+    if first:
+        log("synchronous mode: entering (group %s)" % group, "info")
+        _nat["armed"] = None
+        _nat["sig"] = None
+        _nat["po"].set_property("next-deck", "")
+        with _sync["lock"]:
+            _sync["dead"] |= set(_nat["decks"])
+
+
+def _sync_leave(reason):
+    """Sortie du mode synchrone : l'élément oublie les commandes datées ; l'état du player reprend
+    le clip à l'antenne pour que la console et le prochain geste partent de ce qui est MONTRÉ."""
+    act = _nat["po"].get_property("active-deck") if _nat.get("po") else ""
+    with _sync["lock"]:
+        if not _sync["on"]:
+            return False
+        cur = next((d for d in _sync["decks"].values() if d.get("name") and d["name"] == act), None)
+        _sync.update(on=False, group=None, left={{"reason": reason, "at": time.time()}})
+        _sync["decks"] = {{}}
+        _sync["dead"] = set()
+    _nat["po"].set_property("sync-release", True)
+    for n in list(_nat["decks"]):
+        if n != act:
+            threading.Thread(target=_native_remove_deck, args=(n,), daemon=True).start()
+    with metrics_lock:
+        pos = float(metrics.get("position") or 0.0)
+    if cur:
+        with state_lock:
+            state.update(file=cur["file"], asset=cur.get("asset"), title=cur.get("title"), seek=pos,
+                         paused=True, cue=False, pl_index=-1, in_point=cur.get("in") or None,
+                         out_point=cur.get("out"), speed=1.0)
+        _nat["active"] = act
+    log("synchronous mode: left (%s)" % reason, "info")
+    return True
+
+
+def _sync_prepare_job(key, rec):
+    """Ouvre la tête (bloquant, jusqu'à 8 s) puis attend sa 1re trame en file : « prête »."""
+    try:
+        path = _resolve_path(rec["file"])
+        uri = _to_uri(path)
+        if not uri:
+            raise RuntimeError("no playable uri")
+        ip, op = rec.get("in") or 0.0, rec.get("out")
+        stop_s = op if (op is not None and op > ip) else None
+        name = _native_add_deck(uri, float(ip), 1.0, stop_s)
+        if name is None:
+            raise RuntimeError("deck did not open within 8 s")
+        tcf = _native_deck_meta(name, path, ip, op, -1)
+        with _sync["lock"]:
+            live = _sync["decks"].get(key) is rec
+            if live:
+                rec.update(name=name, tc=tcf)
+        if not live:                                  # oubliée pendant l'ouverture
+            _native_remove_deck(name)
+            return
+        t_end = time.time() + 10.0
+        dk = {{}}
+        while time.time() < t_end:
+            dk = (_sync_state().get("decks") or {{}}).get(name) or {{}}
+            if dk.get("frames", 0) > 0 or dk.get("eos"):
+                break
+            time.sleep(0.02)
+        else:
+            raise RuntimeError("no decoded frame within 10 s")
+        d = _dur_cached(path)
+        end = op if op else d
+        with _sync["lock"]:
+            rec.update(state="ready", duration=(round(max(0.0, end - ip), 4) if end else None),
+                       file_duration=d, first_pts=dk.get("first_pts"))
+        log("sync deck %s ready: %s (in %s, out %s, %s frames queued)" % (
+            name, os.path.basename(path), ip, op, dk.get("frames")), "debug")
+    except Exception as e:                                             # noqa: BLE001
+        with _sync["lock"]:
+            rec.update(state="error", error=str(e)[:200])
+        log("sync deck %s: %s" % (key, e), "warning")
+
+
+def _sync_prepare(key, item, title=None):
+    """Prépare une tête pour `key` (ligne × génération, choisi par le contrôleur) sans toucher à
+    l'antenne. None = média sans copie sur ce nœud."""
+    f = _entry_path_now(item)
+    if not f:
+        return None
+    rec = {{"key": key, "file": f, "asset": item.get("asset"), "title": title or item.get("title"),
+           "in": float(item.get("in") or 0.0), "out": item.get("out"), "state": "preparing", "name": None,
+           "error": None, "t": time.time()}}
+    with _sync["lock"]:
+        old = _sync["decks"].get(key)
+        _sync["decks"][key] = rec
+        if old and old.get("name"):
+            _sync["dead"].add(old["name"])
+    threading.Thread(target=_sync_prepare_job, args=(key, rec), daemon=True).start()
+    return rec
+
+
+def _sync_drop(keep):
+    """Oublie les têtes préparées hors `keep` — jamais celle qui est à l'antenne."""
+    act = _nat["po"].get_property("active-deck")
+    gone = []
+    with _sync["lock"]:
+        for k in list(_sync["decks"]):
+            d = _sync["decks"][k]
+            if k in keep or (d.get("name") and d["name"] == act):
+                continue
+            gone.append(_sync["decks"].pop(k).get("name"))
+        _sync["dead"] |= {{n for n in gone if n}}
+    return len(gone)        # le fil de synchronisation les retire dès qu'elles quittent l'antenne
+
+
+def _sync_state():
+    try:
+        return json.loads(_nat["po"].get_property("sync-state") or "{{}}")
+    except Exception:                                                  # noqa: BLE001
+        return {{}}
+
+
+def _sync_view(tai_ns=None):
+    # `tai_ns` est relevé à l'ENTRÉE du traitement de la requête, avant tout le reste : l'orchestrateur
+    # date la réponse au milieu de l'aller-retour, et un temps de traitement AVANT ce relevé se lirait
+    # comme un décalage d'horloge (mesuré : ~1 ms entre deux players d'un même nœud sans cette précaution).
+    st = _sync_state() if _sync_capable() else {{}}
+    with _sync["lock"]:
+        decks = {{k: {{x: d.get(x) for x in ("name", "file", "asset", "title", "in", "out", "state", "error",
+                                            "duration", "file_duration", "first_pts")}}
+                 for k, d in _sync["decks"].items()}}
+        on, group, since, left = _sync["on"], _sync["group"], _sync["since"], _sync["left"]
+    return {{"capable": _sync_capable(), "on": on, "group": group, "since": since, "left": left,
+             "tai_ns": tai_ns or _tai_ns(), "fps_num": FPS_NUM, "fps_den": FPS_DEN, "scan": SCAN,
+             "witness": st, "decks": decks, "plugin_version": PLUGIN_VERSION}}
+
+
+def _sync_at(body):
+    """Commande DATÉE → élément. Refus EXPLICITE si l'instant n'a pas de sens pour NOTRE horloge."""
+    try:
+        at = int(body.get("at") or 0)
+        m0 = float(body.get("m0") or 0.0)
+        speed = max(0.0, min(16.0, float(body.get("speed") or 0.0)))
+        cid = int(body.get("id") or 0)
+    except (TypeError, ValueError):
+        return 400, {{"ok": False, "error": "at / m0 / speed / id illisibles"}}
+    now = _tai_ns()
+    if at <= 0 or at > now + SYNC_MAX_AHEAD_S * 1e9 or at < now - SYNC_MAX_LATE_S * 1e9:
+        return 409, {{"ok": False, "code": "clock", "tai_ns": now, "at": at,
+                     "error": "instant hors fenêtre de l'horloge locale (%+.3f s)" % ((at - now) / 1e9)}}
+    deck = ""
+    key = body.get("key")
+    if key:
+        with _sync["lock"]:
+            d = _sync["decks"].get(key)
+        if not d or not d.get("name"):
+            return 409, {{"ok": False, "code": "not_prepared", "error": "tête %s non préparée" % key}}
+        deck = d["name"]
+    _nat["po"].set_property("schedule", "%d|%d|%s|%.6f|%.6f|%d" % (
+        cid, at, deck, m0, speed, 1 if body.get("black") else 0))
+    return 200, {{"ok": True, "id": cid, "tai_ns": now, "lead_ms": round((at - now) / 1e6, 2), "deck": deck}}
 
 
 def _audio_sources():
@@ -2843,7 +3074,10 @@ class ControlHandler(BaseHTTPRequestHandler):
         return parse_qs(urlparse(self.path).query)
 
     def do_GET(self):
+        t_in = _tai_ns()
         path = self.path.split("?", 1)[0]
+        if path == "/sync":
+            return self._reply(200, _sync_view(t_in))
         if path == "/pl_entries":
             # Entrées de la playlist courante pour le sélecteur d'action « aller à l'entrée N ».
             with state_lock: pl = list(state["playlist"])
@@ -2898,6 +3132,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "media_root": MEDIA_ROOT,
                 "log_level": LOG_LEVEL,   # lisible en condition de macro
                 "plugin_version": PLUGIN_VERSION,
+                # Lecture synchrone (app/sync_groups.py) : membre d'un groupe, et depuis quand.
+                "sync": {{"on": _sync["on"], "group": _sync["group"], "left": _sync["left"]}},
                 "mxl_lib": _mxl_lib_state()}})
         elif path == "/audio_sources":
             # Canaux source du clip courant + routage. `items` = liste d'options d'une action de
@@ -2938,9 +3174,55 @@ class ControlHandler(BaseHTTPRequestHandler):
         else:
             self._reply(404, {{"error": "not found"}})
 
+    def _sync_post(self, path, body):
+        if not _sync_capable():
+            return self._reply(409, {{"ok": False, "code": "no_element",
+                                      "error": "élément bobiplayout sans commandes datées (image média < 0.28)"}})
+        if path == "/sync/enter":
+            _sync_enter(str(body.get("group") or ""))
+            return self._reply(200, _sync_view())
+        if path == "/sync/leave":
+            return self._reply(200, {{"ok": True, "left": _sync_leave(str(body.get("reason") or "controller"))}})
+        if not _sync["on"]:
+            return self._reply(409, {{"ok": False, "code": "not_in_sync", "error": "player hors lecture synchrone"}})
+        if path == "/sync/prepare":
+            key = str(body.get("key") or "").strip()
+            if not key:
+                return self._reply(400, {{"ok": False, "error": "key requis"}})
+            item = _adopt_identity([_pl_item(body)])[0]
+            if not (item["file"] or item["asset"]):
+                return self._reply(400, {{"ok": False, "error": "fichier ou asset requis"}})
+            with _sync["lock"]:
+                n_live = len([d for d in _sync["decks"].values() if d.get("key") != key])
+            if n_live >= SYNC_MAX_DECKS:
+                return self._reply(409, {{"ok": False, "code": "too_many_decks",
+                                          "error": "%d têtes déjà préparées" % n_live}})
+            rec = _sync_prepare(key, item, body.get("title"))
+            if rec is None:
+                return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),
+                                   "asset": item["asset"], "error": "média sans copie sur ce nœud" if item["asset"]
+                                   else "fichier manquant"}})
+            return self._reply(202, {{"ok": True, "key": key, "file": rec["file"]}})
+        if path == "/sync/at":
+            code, d = _sync_at(body)
+            return self._reply(code, d)
+        if path == "/sync/cancel":
+            cmd = ("cancel|%d" % int(body["id"])) if body.get("id") else "clear"
+            _nat["po"].set_property("schedule", cmd)
+            return self._reply(200, {{"ok": True}})
+        if path == "/sync/drop":
+            return self._reply(200, {{"ok": True, "dropped": _sync_drop(set(body.get("keep") or []))}})
+        return self._reply(404, {{"error": "not found"}})
+
     def do_POST(self):
         body = self._read()
         path = self.path.split("?", 1)[0]
+        if path.startswith("/sync/"):
+            return self._sync_post(path, body)
+        if _sync["on"] and path in _SYNC_TAKEOVER:
+            # Geste de transport ordinaire sur un player en lecture synchrone : il en SORT (reprise
+            # en main), et le contrôleur le constate au /sync (« left ») et le signale.
+            _sync_leave("operator:%s" % path)
         if path == "/play":
             with state_lock: state["paused"] = False
             self._reply(200, {{"ok": True}})
