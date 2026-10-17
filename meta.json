@@ -1,7 +1,11 @@
 {
-  "version": "0.41.1",
+  "version": "0.41.2",
   "date": "2026-10-17",
   "changes": {
+    "Sortie d'un groupe de lecture signalée (0.41.2)": [
+      "Un player réuni dans un groupe de lecture A/B/C… (page Médias → Lecture A/B) affiche en tête de sa console « Sortie B du groupe « … » », avec un lien vers le groupe : c'est le groupe qui le charge et le lance.",
+      "Interface seule : aucun redéploiement du conteneur n'est nécessaire."
+    ],
     "Boutons de transport en symboles texte (0.41.1)": [
       "Sur iPad, Début, Pause et Fin (⏮ ⏸ ⏭) s'affichaient en emoji couleur (carrés bleus), à côté des autres boutons en traits simples : chaque symbole du transport et de Prev/Next demande désormais sa forme texte (U+FE0E).",
       "Interface seule : aucun redéploiement du conteneur n'est nécessaire."

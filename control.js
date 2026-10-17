@@ -44,6 +44,15 @@ window.MXLPlugins["player"] = {
       if (noProjBanner) noProjBanner.style.display = '';
     }
     const status = $('.plb-status');
+    // Sortie d'un groupe de lecture : dit QUE le groupe pilote ce player (Play, Cue, chargements), et où le
+    // piloter. Sans groupe (ou orchestrateur d'avant les groupes, 404), rien ne s'affiche.
+    fetch(`/api/playout_groups/member/${vmid}`).then(r => r.ok ? r.json() : null).then(d => {
+      const g = d && d.group, b = $('.plb-group-banner');
+      if (!g || !b) return;
+      $('.plb-group-text').textContent = T('plugin.player.group_banner', 'Sortie {l} du groupe de lecture « {n} » : le groupe la charge et la lance — pilotez-la depuis le groupe.')
+        .replace('{l}', g.letter).replace('{n}', g.name);
+      b.hidden = false;
+    }).catch(() => {});
 
     // ── état local ──────────────────────────────────────────────────────
     let S = {};                       // dernier /state

@@ -57,6 +57,17 @@ seul au suivant. Désactiver `pl_auto` laisse le clip figé en fin de lecture (a
 uniquement, via Plnext ou double-clic). **Boucle de playlist** (`pl_loop`) : revient au premier clip
 après le dernier au lieu de s'arrêter/geler.
 
+## Lecture A/B/C… (groupe de lecture)
+
+Plusieurs players ordinaires peuvent être réunis en **groupe de lecture** (page **Médias → Lecture A/B**) : sorties **A, B, C…** sur **une seule playlist**, répartie tour à tour. Pendant qu'une sortie est à l'antenne, les autres attendent, calées sur la première image de l'élément qui leur revient.
+
+- **Play** d'une sortie lance l'élément déjà cué ; **Cue** l'arrête et la recue sur l'élément qui lui revient. **Suivant** = Play de la sortie qui attend le suivant — depuis le gros bouton, une macro, ou le mélangeur (option du groupe).
+- La sortie précédente n'est **libérée** (arrêtée, recuée) qu'**après** avoir constaté que la nouvelle lecture tourne. Par défaut à la main (**Libérer (Cue)**) ; en option, automatiquement quand le mélangeur n'utilise plus son entrée **et** que sa tranche de console est fermée — sinon la raison s'affiche.
+- **Drop**, **Skip**, **▲ ▼** et **Aller à** recalculent la répartition : seules les sorties en attente rechargent, jamais celle à l'antenne.
+- Un Play qui ne démarre pas en 3 s est **signalé** (bandeau + alerte) : l'antenne reste sur la sortie précédente.
+
+La console d'un player membre affiche « Sortie B du groupe … » : pilotez-la depuis le groupe.
+
 ## Marques In/Out et boucle de plage
 
 **In** et **Out** posent des points sur le clip en cours (sans argument = position courante).

@@ -316,5 +316,7 @@
   "plugin.player.fetch_failed_tip": "Fetch failed: {e} — click to retry",
   "plugin.player.hom_tip": "Several media items have this name",
   "type.player.cfg.audio_route.label": "Audio routing at start-up",
-  "type.player.cfg.audio_route.help": "For each of the 8 output channels, the number of the SOURCE channel (1 = first track; track channels are numbered consecutively), comma separated; 0 = silence. E.g. “9,10,11,12,13,14,15,16” to output tracks 9 to 16 of a 16-track MXF. Default 1,2,3,4,5,6,7,8. It can also be set hot from the player's interface and by macro."
+  "type.player.cfg.audio_route.help": "For each of the 8 output channels, the number of the SOURCE channel (1 = first track; track channels are numbered consecutively), comma separated; 0 = silence. E.g. “9,10,11,12,13,14,15,16” to output tracks 9 to 16 of a 16-track MXF. Default 1,2,3,4,5,6,7,8. It can also be set hot from the player's interface and by macro.",
+  "plugin.player.group_banner": "Output {l} of playout group \"{n}\": the group loads and starts it — operate it from the group.",
+  "plugin.player.group_open": "Open the group"
 }
