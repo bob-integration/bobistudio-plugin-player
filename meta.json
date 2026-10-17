@@ -1,7 +1,12 @@
 {
-  "version": "0.41.3",
+  "version": "0.41.4",
   "date": "2026-10-17",
   "changes": {
+    "Paires fill / key de la lecture synchrone (0.41.4)": [
+      "Une tête préparée en mode synchrone mesure, après sa première image, le temps de remplir sa file (≈ 12 images en HD) : `full` et `decode_fps` (vitesse de décodage LIBRE, la tête n'étant pas à l'antenne). L'orchestrateur ne lance une paire fill / key que sur deux files pleines, et la refuse si un clip se décode moins vite que la cadence.",
+      "`GET /sync` publie aussi le format de sortie (dimensions, chroma, profondeur, cadence, balayage), la taille de file et `fresh_fps` (images neuves par seconde réellement écrites) : une paire exige le même format et aucune image répétée.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Lecture synchrone de plusieurs players (0.41.3)": [
       "★ Nouveau mode « lecture synchrone » piloté par l'orchestrateur (page Médias → Lecture synchrone) : plusieurs players lisent ENSEMBLE, même image au même créneau de grille, audio compris. Le player prépare à l'avance une tête par ligne (`/sync/prepare` : décodeur ouvert, file pleine, rien à l'antenne) et applique des commandes DATÉES (`/sync/at` : instant TAI, temps média, vitesse — 0 = image figée) relayées à l'élément bobiplayout, qui ancre la présentation sur le créneau demandé : une commande arrivée en retard rattrape sur la grille, elle ne glisse pas.",
       "Témoin publié sur `GET /sync` : index de grille et instant TAI du dernier créneau écrit, temps de présentation, image RÉELLEMENT écrite (tête, PTS), retard en images, commandes appliquées avec leur retard en créneaux. Un instant qui n'a pas de sens pour l'horloge du nœud (plus de 60 s devant, plus de 5 s derrière, sur CLOCK_TAI — celle de libmxl) est refusé (409 `clock`, avec l'heure locale), jamais appliqué en silence.",

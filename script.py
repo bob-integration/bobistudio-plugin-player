@@ -2123,6 +2123,27 @@ def _sync_prepare_job(key, rec):
                        file_duration=d, first_pts=dk.get("first_pts"))
         log("sync deck %s ready: %s (in %s, out %s, %s frames queued)" % (
             name, os.path.basename(path), ip, op, dk.get("frames")), "debug")
+        # FILE PLEINE et vitesse de décodage LIBRE (la tête n'est pas à l'antenne : seule la contre-pression
+        # de sa file l'arrête). Une paire fill / key n'est lancée que sur deux files pleines, et refusée si
+        # un des deux fichiers se décode moins vite que la cadence (il répéterait des images à l'antenne).
+        qmax = _native_queue_frames()
+        t0, f0 = time.monotonic(), int(dk.get("frames") or 0)
+        t_end = time.monotonic() + 6.0
+        full, fps_dec = False, None
+        while time.monotonic() < t_end:
+            dk = (_sync_state().get("decks") or {{}}).get(name) or {{}}
+            n = int(dk.get("frames") or 0)
+            if n >= qmax or dk.get("eos"):
+                full = True
+                dt = time.monotonic() - t0
+                if n > f0 and dt > 0 and not dk.get("eos"):
+                    fps_dec = round((n - f0) / dt, 1)
+                elif not dk.get("eos"):
+                    fps_dec = 999.0         # déjà pleine au premier relevé : plus vite que mesurable ici
+                break
+            time.sleep(0.005)
+        with _sync["lock"]:
+            rec.update(full=full, decode_fps=fps_dec, queue=int(dk.get("frames") or 0), queue_max=qmax)
     except Exception as e:                                             # noqa: BLE001
         with _sync["lock"]:
             rec.update(state="error", error=str(e)[:200])
@@ -2161,6 +2182,11 @@ def _sync_drop(keep):
     return len(gone)        # le fil de synchronisation les retire dès qu'elles quittent l'antenne
 
 
+def _metric(k):
+    with metrics_lock:
+        return metrics.get(k)
+
+
 def _sync_state():
     try:
         return json.loads(_nat["po"].get_property("sync-state") or "{{}}")
@@ -2175,11 +2201,17 @@ def _sync_view(tai_ns=None):
     st = _sync_state() if _sync_capable() else {{}}
     with _sync["lock"]:
         decks = {{k: {{x: d.get(x) for x in ("name", "file", "asset", "title", "in", "out", "state", "error",
-                                            "duration", "file_duration", "first_pts")}}
+                                            "duration", "file_duration", "first_pts", "full", "decode_fps",
+                                            "queue", "queue_max")}}
                  for k, d in _sync["decks"].items()}}
         on, group, since, left = _sync["on"], _sync["group"], _sync["since"], _sync["left"]
     return {{"capable": _sync_capable(), "on": on, "group": group, "since": since, "left": left,
              "tai_ns": tai_ns or _tai_ns(), "fps_num": FPS_NUM, "fps_den": FPS_DEN, "scan": SCAN,
+             # Format de sortie (une paire fill / key l'exige identique) et cadence d'images NEUVES réellement
+             # tenue (une paire n'en tolère aucune répétée).
+             "format": {{"width": WIDTH, "height": HEIGHT, "chroma": CHROMA, "bit_depth": BIT_DEPTH,
+                         "fps_num": FPS_NUM, "fps_den": FPS_DEN, "scan": SCAN}},
+             "fresh_fps": _metric("fresh_fps"), "queue_frames": _native_queue_frames(),
              "witness": st, "decks": decks, "plugin_version": PLUGIN_VERSION}}
 
 
