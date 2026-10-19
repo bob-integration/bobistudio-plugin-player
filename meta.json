@@ -1,7 +1,13 @@
 {
-  "version": "0.41.5",
-  "date": "2026-10-17",
+  "version": "0.41.6",
+  "date": "2026-10-19",
   "changes": {
+    "Console utilisable sur iPad (0.41.6)": [
+      "Sur iPad, la console du player ne répondait plus à aucun toucher pendant la lecture (le défilement, si) : la page était redessinée en continu et le fil principal saturait. Elle n'est plus redessinée que lorsqu'un élément affiché change, et au plus 12,5 fois par seconde (timecode, timeline et vu-mètres ensemble).",
+      "La playlist n'est plus reconstruite à chaque relevé d'état, seulement quand elle change ; l'état est relevé toutes les 250 ms en lecture au lieu de 100 (le timecode reste interpolé entre deux relevés).",
+      "Mesuré dans Chromium, processeur ralenti ×4 : fil principal occupé 35 % au lieu de 77 %.",
+      "Interface seule : aucun redéploiement nécessaire."
+    ],
     "Aide : lecture synchrone (0.41.5)": [
       "L'aide du player décrit le mode « lecture synchrone » : le player est piloté par le groupe ; un geste de transport fait sur le player le fait sortir du mode ; sa console l'annonce.",
       "Aide seule : aucun redéploiement nécessaire."

@@ -72,34 +72,52 @@ window.MXLPlugins["player"] = {
     let audio = { mute:[], solo:[], gain:[] };
     const A_CH = 8;
 
-    // Interpolation TC entre polls
-    let _tcBase=0, _tcBaseTime=0, _tcDur=0, _tcPlaying=false, _tcSpeed=1, _tcRaf=null;
+    // Écritures du DOM seulement quand la valeur CHANGE : réécrire un texte identique remplace
+    // quand même son nœud et invalide la mise en page. Le /state toutes les 100 ms et le rAF à 60 Hz
+    // repeignaient ainsi la page entière en continu ; sur iPad le fil principal saturait (75 %) et
+    // plus aucun toucher ne passait, le défilement si (mesuré 2026-10-19).
+    function setText(n, v){ if(n && n.textContent!==v) n.textContent=v; }
+    function setStyle(n, k, v){ if(n && n.style[k]!==v) n.style[k]=v; }
+    function setHidden(n, v){ v=!!v; if(n && n.hidden!==v) n.hidden=v; }   // réécrire l'attribut, même identique, restyle
+    // Progression et tête de lecture : au dixième de pour-cent, en transform (pas de mise en page).
+    function setProgress(r){
+      r=Math.round(r*10)/10;
+      setStyle($('.plb-progress'), 'transform', 'scaleX('+(r/100)+')');
+      setStyle($('.plb-playhead'), 'left', r+'%');
+    }
+
+    // Horloge d'affichage UNIQUE : timecode, timeline et vu-mètres sont écrits dans la même image,
+    // UI_TICK_MS au plus. C'est le NOMBRE d'images qui coûte, pas leur contenu : une seule image de
+    // cette page coûte une repeinture complète (le confinement CSS n'y change rien, mesuré). Le rAF à
+    // 60 Hz du TC plus les vu-mètres (minuterie à part + transition CSS) en produisaient en continu ;
+    // les deux coupés, l'onglet tombe de 77 % à 7 % de fil occupé (Chromium, CPU ×4, 2026-10-19).
+    // Au poll, le /state ne fait que mettre à jour les bases ; il n'écrit plus ni TC ni niveaux.
+    const UI_TICK_MS = 80;
+    let _tcBase=0, _tcBaseTime=0, _tcDur=0, _tcPlaying=false, _tcSpeed=1, _tcRaf=null, _uiT=null;
+    function _uiLoop(){
+      _uiT = setTimeout(()=>{ _tcRaf = requestAnimationFrame(()=>{ _tcRaf=null; _tcTick(); _uiLoop(); }); }, UI_TICK_MS);
+    }
     function _tcTick(){
-      _tcRaf = null;
+      if(S.levels) renderLevels(S.levels);
       const posEl=$('.plb-tc-pos'), durEl=$('.plb-tc-dur'), remEl=$('.plb-tc-rem');
       if(!posEl){ return; }
       const elapsed = _tcPlaying ? (performance.now()-_tcBaseTime)/1000*_tcSpeed : 0;
       const pos = _tcDur>0 ? Math.min(_tcBase+elapsed, _tcDur) : _tcBase+elapsed;
 
       // TC
-      posEl.textContent = tc(pos);
-      durEl.textContent = _tcDur>0 ? tc(_tcDur) : '--:--:--:--';
+      setText(posEl, tc(pos));
+      setText(durEl, _tcDur>0 ? tc(_tcDur) : '--:--:--:--');
       if(_tcDur>0){
         const rem=Math.max(0,_tcDur-pos);
-        remEl.textContent=tc(rem);
+        setText(remEl, tc(rem));
         remEl.classList.toggle('tail-amber', rem<=10 && rem>3 && _tcPlaying);
         remEl.classList.toggle('tail-red',   rem<=3 && _tcPlaying);
-      }
+      } else setText(remEl, '--:--:--:--');
 
       // Timeline
       if(!dragging && _tcDur>0){
-        const r=Math.min(100, pos/_tcDur*100);
-        const prog=$('.plb-progress'), head=$('.plb-playhead');
-        if(prog) prog.style.width=r+'%';
-        if(head) head.style.left=r+'%';
+        setProgress(Math.min(100, pos/_tcDur*100));
       }
-
-      if(_tcPlaying) _tcRaf = requestAnimationFrame(_tcTick);
     }
 
     function fmtSize(b){ return b>=1048576 ? (b/1048576).toFixed(1)+' Mo' : Math.max(1,Math.round(b/1024))+' Ko'; }
@@ -317,8 +335,7 @@ window.MXLPlugins["player"] = {
       const dur=S.duration||0; if(dur<=0) return;
       dragging=true; tl.setPointerCapture(ev.pointerId);
       const upd=e=>{ const ratio=tlRatio(e), t=ratio*dur;
-                     $('.plb-progress').style.width=(ratio*100)+'%';
-                     $('.plb-playhead').style.left=(ratio*100)+'%';
+                     setProgress(ratio*100);
                      if(tlTc){ tlTc.hidden=false; tlTc.style.left=(ratio*100)+'%'; tlTc.textContent=tc(t).slice(0,11); } };
       upd(ev);
       const move=e=>upd(e);
@@ -458,10 +475,10 @@ window.MXLPlugins["player"] = {
     function renderLevels(levels){
       $$('.plb-meter').forEach((m,c)=>{
         const v=Math.min(1,(levels&&levels[c])||0);
-        const fill=m.querySelector('.plb-meter-fill'); fill.style.transform='scaleY('+v+')';
+        setStyle(m.querySelector('.plb-meter-fill'), 'transform', 'scaleY('+(Math.round(v*200)/200)+')');
         const peak=m.querySelector('.plb-meter-peak');
-        const prev=parseFloat(peak.dataset.p||'0'); const np=v>prev?v:prev*0.92;
-        peak.dataset.p=np; peak.style.bottom=(np*100)+'%';
+        const prev=+(peak._p||0); const np=v>prev?v:(prev<0.005?0:prev*0.946);   // ≈ 0,92 par 120 ms peak._p=np;
+        setStyle(peak, 'transform', 'translateY('+(-Math.round(np*1000)/10)+'cqh)');
       });
     }
 
@@ -514,8 +531,17 @@ window.MXLPlugins["player"] = {
       pop.querySelectorAll('input').forEach(inp=> inp.onchange=()=>setCol(inp.dataset.col, inp.checked));
     }
 
+    // Le /state redemande la table toutes les 100 ms en lecture : on ne la reconstruit que si ce
+    // qu'elle montre a changé (la reconstruire coûtait une mise en page complète à chaque poll).
+    let _plSig='';
+    function renderPlaylistIfChanged(){
+      const sig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps,
+        Object.entries(_fetchSt).map(([k,x])=>[k, x.s, x.err||''])]);
+      if(sig!==_plSig) renderPlaylist();
+    }
     function renderPlaylist(){
       if(plEditing) return;
+      _plSig='';
       const tbl=$('.plb-pl-table'), thead=tbl.querySelector('thead'), tbody=tbl.querySelector('tbody');
       const pl=S.playlist||[]; const cur=S.pl_index; const v=colsVis();
       $('.plb-pl-empty').hidden = !!pl.length; tbl.hidden = !pl.length;
@@ -548,7 +574,7 @@ window.MXLPlugins["player"] = {
         else if(isNext && S.pl_auto) tag='<span class="plb-pl-tag pvw">NEXT</span>';
         cells+=`<td>${tag}</td><td><button class="plb-pl-del" title="${T('plugin.player.remove_tip','Retirer')}">✕</button></td>`;
         tr.innerHTML=cells;
-        tr.onclick=()=>{ plSel=i; tbody.querySelectorAll('tr').forEach(r=>r.classList.remove('sel')); tr.classList.add('sel'); };
+        tr.onclick=()=>{ plSel=i; tbody.querySelectorAll('tr').forEach(r=>r.classList.remove('sel')); tr.classList.add('sel'); _plSig=''; };
         tr.ondblclick=()=>loadClip(i,false);
         // édition In/Out (TC)
         tr.querySelectorAll('.plb-tc-cell').forEach(cell=>{
@@ -562,6 +588,8 @@ window.MXLPlugins["player"] = {
         if(del) del.onclick=(ev)=>{ ev.stopPropagation(); const a=plModel(); a.splice(i,1); if(plSel>=a.length) plSel=-1; savePlaylist(a); };
         tbody.appendChild(tr);
       });
+      _plSig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps,
+        Object.entries(_fetchSt).map(([k,x])=>[k, x.s, x.err||''])]);
     }
     // Ligne d'un média sans copie sur ce nœud : rapatriement en cours, ou hors ligne (clic = réessayer).
     function availTag(it){
@@ -609,7 +637,7 @@ window.MXLPlugins["player"] = {
         plEditing=false;
         if(save){ const a=plModel(); a[i][field]= inp.value.trim()? parseTc(inp.value) : null;
           // cohérence : out > in
-          if(a[i].in!=null && a[i].out!=null && a[i].out<=a[i].in){ toast(T('plugin.player.tc_order','TC Fin doit être > TC Début'),'warning'); }
+          if(a[i].in!=null && a[i].out!=null && a[i].out<=a[i].in){ renderPlaylist(); toast(T('plugin.player.tc_order','TC Fin doit être > TC Début'),'warning'); }
           else savePlaylist(a); return;
         }
         renderPlaylist();
@@ -816,9 +844,10 @@ window.MXLPlugins["player"] = {
       box.hidden=!q;
       if(!q) return;
       const nx=box.querySelector('.plb-mv-next-name');
-      nx.innerHTML = esc(entryName(q)) + homHint(q); nx.title = q.file || q.asset || '';
+      const nh=esc(entryName(q)) + homHint(q); if(nx._h!==nh){ nx._h=nh; nx.innerHTML=nh; }
+      nx.title = q.file || q.asset || '';
       const fe=box.querySelector('.plb-mv-next-fetch'); if(!fe) return;
-      fe.innerHTML = q.avail==='missing' ? availTag(q) : '';
+      const fh=q.avail==='missing' ? availTag(q) : ''; if(fe._h!==fh){ fe._h=fh; fe.innerHTML=fh; }
     }
     $('.plb-mv-next-clear').onclick=async ()=>{ await api('/queue',{clear:true}); setTimeout(refresh,200); };
 
@@ -846,20 +875,21 @@ window.MXLPlugins["player"] = {
     function renderOsd(){
       const o=S.osd; if(!o) return;
       const panel=$('.plb-osd-panel'); panel.dataset.on = o.enabled ? '1' : '0';
-      $('.plb-osd-state').textContent = o.enabled ? T('plugin.player.osd_state_on','active') : T('plugin.player.osd_state_off','désactivée');
-      const set=(sel, prop, v)=>{ const n=$(sel); if(n && document.activeElement!==n && Date.now()-_osdBusy>1000) n[prop]=v; };
+      setText($('.plb-osd-state'), o.enabled ? T('plugin.player.osd_state_on','active') : T('plugin.player.osd_state_off','désactivée'));
+      const set=(sel, prop, v)=>{ const n=$(sel); if(n && document.activeElement!==n && Date.now()-_osdBusy>1000 && n[prop]!==v) n[prop]=v; };
       set('.plb-osd-on','checked',!!o.enabled); set('.plb-osd-res','value',o.res||'full');
       set('.plb-osd-frames','checked',!!o.frames); set('.plb-osd-warn','value',o.warn_s); set('.plb-osd-alert','value',o.alert_s);
       if(Date.now()-_osdBusy>1000) $$('.plb-osd-els tr[data-el]').forEach(tr=>{ const e=(o.elements||{})[tr.dataset.el]||{};
         tr.querySelectorAll('input').forEach(inp=>{ if(document.activeElement===inp) return;
-          if(inp.dataset.f==='on') inp.checked=!!e.on; else inp.value = e[inp.dataset.f]!=null ? Math.round(e[inp.dataset.f]*1000)/10 : ''; }); });
+          if(inp.dataset.f==='on'){ if(inp.checked!==!!e.on) inp.checked=!!e.on; }
+          else { const v=e[inp.dataset.f]!=null ? String(Math.round(e[inp.dataset.f]*1000)/10) : ''; if(inp.value!==v) inp.value=v; } }); });
       const st=S.osd_stats||{}, sEl=$('.plb-osd-stats');
       sEl.title=T('plugin.player.osd_stats_tip','');
-      sEl.textContent = o.enabled
+      setText(sEl, o.enabled
         ? T('plugin.player.osd_stats','Flux {f} · {w}×{h} · {fps} img/s · {ms} ms/image · {r} éléments mis à jour/s')
             .replace('{f}', S.osd_flow||'').replace('{w}', st.width||'?').replace('{h}', st.height||'?')
             .replace('{fps}', st.fps!=null?st.fps:'…').replace('{ms}', st.render_ms!=null?st.render_ms:'…').replace('{r}', st.redraws_s!=null?st.redraws_s:'…')
-        : T('plugin.player.osd_off_note','Désactivée : aucun rendu, aucun flux.');
+        : T('plugin.player.osd_off_note','Désactivée : aucun rendu, aucun flux.'));
     }
     $('.plb-osd-on').onchange=e=>osdPost({enabled:e.target.checked, lang:osdLang()}, true);
     $('.plb-osd-res').onchange=e=>osdPost({res:e.target.value}, true);
@@ -935,53 +965,47 @@ window.MXLPlugins["player"] = {
       if(s.eof){ stk='eof'; stl=T('plugin.player.st_eof','fin'); }
       else if(s.playing){ stk='play'; stl=T('plugin.player.st_playing','lecture'); }
       else if(s.paused){ stk='pause'; stl=T('plugin.player.st_paused','pause'); }
-      st.dataset.st=stk; st.textContent=stl;
+      st.dataset.st=stk; setText(st, stl);
       $('.plb-screen').dataset.st=stk;
-      $('.plb-clip').textContent = s.file || '—';
+      setText($('.plb-clip'), s.file || '—');
       $('.plb-clip').title = s.file || '';
 
       // timecode — mis à jour en interpolation rAF entre les polls
       _tcBase = pos; _tcBaseTime = performance.now(); _tcDur = dur; _tcPlaying = !!s.playing; _tcSpeed = s.speed||1;
-      if(!_tcRaf) _tcRaf = requestAnimationFrame(_tcTick);
-      const rem = dur>0 ? Math.max(0,dur-pos) : 0;
-      const remEl=$('.plb-tc-rem'); remEl.textContent = dur>0 ? tc(rem) : '--:--:--:--';
-      remEl.classList.toggle('tail-amber', dur>0 && rem<=10 && rem>3 && s.playing);
-      remEl.classList.toggle('tail-red',   dur>0 && rem<=3 && s.playing);
 
       // badges
-      $('.plb-b-fps').textContent = (s.fps||0)+' fps';
-      $('.plb-b-src').textContent = s.source&&s.source.width ? `${s.source.width}×${s.source.height}` : 'src ?';
-      $('.plb-b-speed').textContent = (s.speed||1)+'×';
+      setText($('.plb-b-fps'), (s.fps||0)+' fps');
+      setText($('.plb-b-src'), s.source&&s.source.width ? `${s.source.width}×${s.source.height}` : 'src ?');
+      setText($('.plb-b-speed'), (s.speed||1)+'×');
       const gapEl=$('.plb-b-gap');
-      if(s.video_max_gap_ms){ gapEl.hidden=false; gapEl.textContent='gap '+s.video_max_gap_ms+'ms'; } else gapEl.hidden=true;
+      if(s.video_max_gap_ms){ setHidden(gapEl, false); setText(gapEl, 'gap '+s.video_max_gap_ms+'ms'); } else setHidden(gapEl, true);
       renderLoaded();
       const recEl=$('.plb-b-rec');
-      recEl.hidden = !s.recording_source;
-      $('.plb-live').hidden = !s.recording_source;
+      setHidden(recEl, !s.recording_source);
+      setHidden($('.plb-live'), !s.recording_source);
       if(s.recording_source){
         recEl.classList.toggle('plb-b-rec-stalled', !!s.growing_stalled);
-        recEl.textContent = s.growing_stalled ? T('plugin.player.rec_stalled','● REC — plus de données')
-          : (s.behind_live_s!=null ? T('plugin.player.rec_behind','● REC −{s} s').replace('{s}', Number(s.behind_live_s).toFixed(1)) : '● REC');
+        setText(recEl, s.growing_stalled ? T('plugin.player.rec_stalled','● REC — plus de données')
+          : (s.behind_live_s!=null ? T('plugin.player.rec_behind','● REC −{s} s').replace('{s}', Number(s.behind_live_s).toFixed(1)) : '● REC'));
         recEl.title = T('plugin.player.rec_tip','Fichier en cours d\'enregistrement : retard sur ce qui est déjà écrit');
       }
       const warnEl=$('.plb-warn');
-      if(s.format_warning){ warnEl.textContent='⚠ '+s.format_warning; warnEl.hidden=false; } else { warnEl.hidden=true; }
+      if(s.format_warning){ setText(warnEl, '⚠ '+s.format_warning); setHidden(warnEl, false); } else { setHidden(warnEl, true); }
 
       // timeline — progress/playhead interpolés par rAF ; marqueurs mis à jour au poll
       if(!dragging){
         if(!_tcPlaying){ // en pause/arrêt le rAF ne tourne pas, on met à jour directement
-          const r = dur>0 ? Math.min(100,pos/dur*100) : 0;
-          $('.plb-progress').style.width=r+'%'; $('.plb-playhead').style.left=r+'%';
+          setProgress(dur>0 ? Math.min(100,pos/dur*100) : 0);
         }
         const inM=$('.plb-mark-in'), outM=$('.plb-mark-out'), rng=$('.plb-range');
-        if(dur>0 && s.in_point!=null){ inM.hidden=false; inM.dataset.l='IN'; inM.style.left=(s.in_point/dur*100)+'%'; } else inM.hidden=true;
-        if(dur>0 && s.out_point!=null){ outM.hidden=false; outM.dataset.l='OUT'; outM.style.left=(s.out_point/dur*100)+'%'; } else outM.hidden=true;
+        if(dur>0 && s.in_point!=null){ setHidden(inM, false); setStyle(inM, 'left', (s.in_point/dur*100)+'%'); } else setHidden(inM, true);
+        if(dur>0 && s.out_point!=null){ setHidden(outM, false); setStyle(outM, 'left', (s.out_point/dur*100)+'%'); } else setHidden(outM, true);
         if(dur>0 && s.in_point!=null && s.out_point!=null){
-          rng.style.display='block'; rng.style.left=(s.in_point/dur*100)+'%'; rng.style.width=((s.out_point-s.in_point)/dur*100)+'%';
-        } else rng.style.display='none';
+          setStyle(rng, 'display', 'block'); setStyle(rng, 'left', (s.in_point/dur*100)+'%'); setStyle(rng, 'width', ((s.out_point-s.in_point)/dur*100)+'%');
+        } else setStyle(rng, 'display', 'none');
       }
       const mi = s.in_point!=null?tc(s.in_point).slice(0,8):'—', mo=s.out_point!=null?tc(s.out_point).slice(0,8):'—';
-      $('.plb-marks-info').textContent = `In ${mi} · Out ${mo}`;
+      setText($('.plb-marks-info'), `In ${mi} · Out ${mo}`);
       $('.plb-rangeloop').checked = !!s.range_loop;
 
       // transport / vitesse / loop
@@ -997,38 +1021,37 @@ window.MXLPlugins["player"] = {
       // playlist
       $('.plb-pl-auto').checked=!!s.pl_auto; $('.plb-pl-loop').checked=!!s.pl_loop;
       if(plSel<0 && s.pl_index>=0) plSel=s.pl_index;
-      renderPlaylist(); autoFetch(); renderQueued(); renderOsd();
+      renderPlaylistIfChanged(); autoFetch(); renderQueued(); renderOsd();
 
       // audio
       if(s.audio){
         if(Date.now()-_audioDirty > 1000)
           audio={ mute:(s.audio.mute||[]).slice(), solo:(s.audio.solo||[]).slice(), gain:(s.audio.gain||[]).slice() };
         renderAudioBtns(); renderRoute(s.audio_sources, s.audio.route); }
-      renderLevels(s.levels);
 
       const _etat = s.playing ? T('plugin.player.st_playing','lecture')
                   : (s.paused ? T('plugin.player.st_paused','pause') : T('plugin.player.st_stopped','arrêt'));
-      status.textContent = T('plugin.player.status_line', '{etat} · {fps} fps · sortie {sortie} · racine {racine} · v{version}')
+      setText(status, T('plugin.player.status_line', '{etat} · {fps} fps · sortie {sortie} · racine {racine} · v{version}')
         .replace('{etat}', _etat)
         .replace('{fps}', s.fps || 0)
         .replace('{sortie}', s.output ? `${s.output.width}×${s.output.height}@${s.output.fps}` : '?')
         .replace('{racine}', s.media_root)
-        .replace('{version}', s.plugin_version);
+        .replace('{version}', s.plugin_version));
 
-      // cadence adaptative : rapide en lecture, lent au repos
-      schedule(s.playing ? 100 : 1200);
+      // cadence adaptative : rapide en lecture, lent au repos. 250 ms suffisent en lecture : le TC et
+      // la timeline sont interpolés par l'horloge d'affichage ; chaque poll coûte une image de plus.
+      schedule(s.playing ? 250 : 1200);
     }
 
     let _timer=null;
     function schedule(ms){ clearTimeout(_timer); _timer=setTimeout(()=>refresh(), ms); }
-    // boucle VU plus fluide que le /state (interpole l'affichage des niveaux)
-    let _vu=setInterval(()=>{ if(S.levels) renderLevels(S.levels); }, 120);
-    this._vu=_vu;
+    _uiLoop();
+    $('.plb-mark-in').dataset.l='IN'; $('.plb-mark-out').dataset.l='OUT';   // une fois : réécrit au poll, il restylait
 
     buildMeters();
     loadFiles();
     refresh();
-    this._cleanup = ()=>{ _gone=true; clearTimeout(_timer); clearInterval(_vu); try{ ml.destroy(); }catch(_){}
+    this._cleanup = ()=>{ _gone=true; clearTimeout(_timer); clearTimeout(_uiT); try{ ml.destroy(); }catch(_){}
       if(_tcRaf){ cancelAnimationFrame(_tcRaf); _tcRaf=null; }
       el.removeEventListener('keydown', onKey);
       if(this._onDocClick) document.removeEventListener('click', this._onDocClick); };
