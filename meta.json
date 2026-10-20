@@ -1,7 +1,10 @@
 {
-  "version": "0.41.9",
+  "version": "0.41.10",
   "date": "2026-10-20",
   "changes": {
+    "Vignettes des clips déclarées (0.41.10)": [
+      "Charger un fichier (`file`, `drop`) déclare `option_thumb` : la vignette de référence de chaque clip (`/thumb?file=`, déjà servie et déjà en lecture autorisée). Les panneaux de workspace montrent les clips en tuiles. Manifeste seul : aucun redéploiement."
+    ],
     "Durée du clip déclarée (0.41.9)": [
       "L'état `duration` (déjà publié par /state, jamais déclaré) rejoint le catalogue : conditions de macro (« moins de 10 s avant la fin »), et compteur « Temps restant » des panneaux de workspace, déduit de `position` et `duration`. Manifeste seul : aucun redéploiement nécessaire."
     ],
