@@ -137,6 +137,30 @@ window.MXLPlugins["player"] = {
     function techInfo(t){ if(!t) return null; const v=t.video||{};
       return {duration:t.duration||0, width:v.width||0, height:v.height||0, fps:v.fps||0, scan:v.scan||'',
               vcodec:v.codec||'', audio:(t.audio||[]).map(a=>({channels:a.channels||0, codec:a.codec||''}))}; }
+    // ★ CLIP PAS AU FORMAT DE LA SORTIE (résolution, cadence, balayage) : le player le convertit à la
+    // volée, au processeur, sans garantie — une cadence non multiple est répétée de façon irrégulière,
+    // un entrelacé n'est jamais désentrelacé, un 4K / AV1 peut décrocher (image figée, son abandonné ;
+    // recette du 2026-10-20). Signalé dans la playlist, au chargement et dans la bibliothèque. Rien
+    // n'est refusé : on prévient.
+    function outFormat(){ const o=S.output||{}, r=Array.isArray(o.rate) && o.rate[1] ? o.rate[0]/o.rate[1] : (+o.fps||0);
+      return {w:+o.width||0, h:+o.height||0, fps:r, il:String(o.scan||'').startsWith('interlaced')}; }
+    const fmtRate = f => String(Math.round(f*100)/100);
+    const outLabel = o => `${o.w}×${o.h} ${fmtRate(o.fps)}${o.il ? 'i' : 'p'}`;
+    function formatGaps(i){
+      const o=outFormat(); if(!i || !i.width || !o.w) return [];
+      const g=[];
+      if(i.width!==o.w || i.height!==o.h)
+        g.push(T('plugin.player.fmt_gap_res','{s} au lieu de {o}').replace('{s}', i.width+'×'+i.height).replace('{o}', o.w+'×'+o.h));
+      // `fps` = cadence d'IMAGES des deux côtés. Un 1080i50 (25 images) sur une sortie 1080p50 a la
+      // même cadence de champs : seul le BALAYAGE diffère, et c'est lui qu'on signale.
+      const il = i.scan==='i', scanGap = !!i.scan && il!==o.il;
+      const sameFields = scanGap && (il ? Math.abs(2*i.fps-o.fps)<0.01 : Math.abs(i.fps-2*o.fps)<0.01);
+      if(i.fps>0 && o.fps>0 && Math.abs(i.fps-o.fps)>0.01 && !sameFields)
+        g.push(T('plugin.player.fmt_gap_fps','{s} i/s au lieu de {o}').replace('{s}', fmtRate(i.fps)).replace('{o}', fmtRate(o.fps)));
+      if(scanGap)
+        g.push(il ? T('plugin.player.fmt_gap_il','entrelacé, sortie progressive') : T('plugin.player.fmt_gap_p','progressif, sortie entrelacée'));
+      return g;
+    }
     function fmtDur(s){ if(!(s>0)) return '—'; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
       return (h? h+':'+String(m).padStart(2,'0') : m)+':'+String(x).padStart(2,'0'); }
     function fmtFmt(i){ if(!i) return ''; if(!i.width) return i.audio&&i.audio.length ? T('plugin.player.lib_audio_only','audio seul') : '';
@@ -165,6 +189,12 @@ window.MXLPlugins["player"] = {
       return assetTitle(a) || e.title || mediaName(baseName(e.file)) || e.asset || ''; };
     // Homonymes (plusieurs médias du même nom) : le projet — à défaut nœud · dossier — en petit à côté,
     // comme dans la bibliothèque (`homonyms` / `name_hint` rendus par la recherche, classe .ml-hom).
+    const infoOfEntry = e => { if(!e) return null; const a=assetOfEntry(e); return (a && techInfo(a.tech)) || _finfo[e.file] || null; };
+    function fmtTag(e){
+      const g=formatGaps(infoOfEntry(e)); if(!g.length) return '';
+      const tip=T('plugin.player.fmt_gap_tip','Pas au format de la sortie ({o}) : converti à la volée, sans garantie de fluidité.').replace('{o}', outLabel(outFormat()));
+      return ` <span class="plb-pl-fmt" title="${esc(tip)}">⚠ ${esc(g.join(' · '))}</span>`;
+    }
     const homHint = e => { const a=assetOfEntry(e);
       return (a && a.homonyms > 0 && a.name_hint)
         ? ` <span class="ml-hom" title="${esc(T('plugin.player.hom_tip','Plusieurs médias portent ce nom'))}">${esc(a.name_hint)}</span>` : ''; };
@@ -179,6 +209,7 @@ window.MXLPlugins["player"] = {
                {id:'add', label:T('plugin.player.lib_add','+ Playlist'), needsLocal:false, multi:true}],
       onAction:(id, m)=>{ if(id==='load') dropOne(entryOf(m)); else addEntries([entryOf(m)]); },
       current:()=>S.file||'',
+      flag:a=>{ const g=formatGaps(techInfo(a.tech)); return g.length ? {label:'⚠ '+T('plugin.player.fmt_flag','format ≠ sortie'), title:g.join(' · ')} : null; },
       extraTabs:[{id:'recent', label:T('plugin.player.lib_tab_recent','Récents'), rows: async ()=>{
         await loadFiles();
         return _recent.map(p=>{ const f=_files.find(x=>x.path===p); return f ? {path:p, size:f.size} : {path:p, gone:!/^https?:/.test(p)}; }); }}],
@@ -251,6 +282,14 @@ window.MXLPlugins["player"] = {
     async function dropOne(e, retried){
       if(!e || !(e.file||e.asset)){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
       const name = entryName(e);
+      const gaps = retried ? [] : formatGaps(infoOfEntry(e));
+      if(gaps.length && window.mxlConfirm){
+        const ok = await window.mxlConfirm({title:T('plugin.player.fmt_confirm_t','Format différent de la sortie'),
+          message:T('plugin.player.fmt_confirm','« {n} » n\'est pas au format de ce player ({o}) : {g}. Il sera converti à la volée, sans garantie de fluidité : images répétées ou saccadées, et son abandonné si la conversion ne suit pas.')
+            .replace('{n}', name).replace('{o}', outLabel(outFormat())).replace('{g}', gaps.join(' · ')),
+          confirmLabel:T('plugin.player.fmt_confirm_ok','Charger quand même'), cancelLabel:T('plugin.player.fmt_confirm_cancel','Annuler')});
+        if(!ok) return;
+      }
       const r=await api('/drop', e); const d=await r.json().catch(()=>({}));
       if(r.status===409 && d.missing && e.asset && !retried){
         toast(T('plugin.player.fetching_toast','« {n} » n\'est pas sur ce nœud : rapatriement (copie vérifiée)…').replace('{n}', name),'info');
@@ -535,7 +574,7 @@ window.MXLPlugins["player"] = {
     // qu'elle montre a changé (la reconstruire coûtait une mise en page complète à chaque poll).
     let _plSig='';
     function renderPlaylistIfChanged(){
-      const sig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps,
+      const sig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps, S.output, (ml.assets()||[]).length,
         Object.entries(_fetchSt).map(([k,x])=>[k, x.s, x.err||''])]);
       if(sig!==_plSig) renderPlaylist();
     }
@@ -560,7 +599,7 @@ window.MXLPlugins["player"] = {
         if(it.avail==='missing') tr.classList.add('missing');
         const nm = entryName(it);
         let cells=`<td class="plb-col-idx">${i+1}</td>`+
-          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file||it.asset||'')}">${esc(nm)}</span>${homHint(it)}${availTag(it)}</td>`;
+          `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file||it.asset||'')}">${esc(nm)}</span>${homHint(it)}${availTag(it)}${fmtTag(it)}</td>`;
         PL_COLS.forEach(c=>{ if(!v[c.key]) return;
           if(c.key==='in')   cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="in">${it.in!=null?tc(it.in).slice(0,8):'—'}</span></td>`;
           else if(c.key==='out') cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="out">${it.out!=null?tc(it.out).slice(0,8):'—'}</span></td>`;
@@ -588,7 +627,7 @@ window.MXLPlugins["player"] = {
         if(del) del.onclick=(ev)=>{ ev.stopPropagation(); const a=plModel(); a.splice(i,1); if(plSel>=a.length) plSel=-1; savePlaylist(a); };
         tbody.appendChild(tr);
       });
-      _plSig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps,
+      _plSig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps, S.output, (ml.assets()||[]).length,
         Object.entries(_fetchSt).map(([k,x])=>[k, x.s, x.err||''])]);
     }
     // Ligne d'un média sans copie sur ce nœud : rapatriement en cours, ou hors ligne (clic = réessayer).

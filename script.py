@@ -3149,7 +3149,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "antenna_tc": s["antenna_tc"],
                 "levels": m.get("levels", [0.0]*A_CHANNELS),
                 "source": m.get("source"),
-                "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "scan": SCAN}},
+                "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "rate": [FPS_NUM, FPS_DEN], "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
                 # Sortie OSD : réglages, flux (absent = désactivé), coût mesuré (cf. _osd_run).
                 "osd": _osd["cfg"], "osd_enabled": bool((_osd["cfg"] or {{}}).get("enabled")),

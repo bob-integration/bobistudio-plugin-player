@@ -415,6 +415,7 @@
 .plb-grid.is-drop { outline:2px dashed var(--accent); outline-offset:2px; border-radius:8px; }
 /* ── Playlist par identité : média sans copie sur ce nœud ── */
 .plb-pl-table tr.missing .plb-nm { color:var(--text-muted); }
+.plb-pl-fmt { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; background:var(--status-warning-bg); color:var(--status-warning-fg); }
 .plb-pl-avail { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; }
 .plb-pl-avail.run { background:var(--accent-soft); color:var(--accent); }
 .plb-pl-avail.off { background:var(--status-stopped-bg); color:var(--status-stopped-fg); cursor:pointer; }
