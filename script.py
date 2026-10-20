@@ -183,7 +183,10 @@ _GST_COLORIMETRY = "bt709"
 
 # Balayage de sortie (config `scan`, progressif par défaut). ENTRELACÉ : un grain = un CHAMP
 # (modèle SDK MXL) ; l'élément éclate chaque trame tissée en deux grains-champs, jamais désentrelacée.
+# « p » / « i » (forme courte des préréglages) sont refusées par libmxl (« Invalid interlace_mode: p ») :
+# l'écrivain échouait en boucle (stills, dell-1, 2026-10-20).
 SCAN = str(CONFIG.get("scan") or "progressive")
+SCAN = {{"p": "progressive", "i": "interlaced_tff"}}.get(SCAN, SCAN)
 INTERLACED  = SCAN.startswith("interlaced")
 
 A_SAMPLE_RATE = 48000
@@ -3019,11 +3022,11 @@ def _osd_run(stop, o):
     dt = np.uint16 if _BPS == 2 else np.uint8
     cw = 1 if CHROMA == "444" else 2
     sh = _out_slice_h(OH, _CH) if (SLICE_MODE and not INTERLACED) else 0
+    # L'instance est fermée dans le finally MÊME si l'écrivain échoue : _osd_supervised relance, et
+    # chaque instance non fermée garde un fil et un descripteur inotify — 955 relances ont épuisé
+    # fs.inotify.max_user_instances de dell-1 (stills, 2026-10-20), plus aucun conteneur MXL n'y démarrait.
     inst = bobimxl.Instance()
-    writer = bobimxl.Writer(inst, OSD_SHM, OW, OH, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN, interlace=SCAN,
-                            **({{"slice_height": sh}} if sh else {{}}))
-    log("OSD : en service (%dx%d%s)" % (OW, OH, ", tranches de %d lignes" % sh if sh else ""), "info")
-    reader = None
+    writer = reader = None
     scale_y = _osd_scaler(WIDTH, Hg, OW, OHg)
     reduced = (OW, OHg) != (WIDTH, Hg)
     layer = _OsdLayer(OW, OH)
@@ -3035,6 +3038,9 @@ def _osd_run(stop, o):
     last = None
     win_t, win_n, win_ms = time.monotonic(), 0, 0.0
     try:
+        writer = bobimxl.Writer(inst, OSD_SHM, OW, OH, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN, interlace=SCAN,
+                                **({{"slice_height": sh}} if sh else {{}}))
+        log("OSD : en service (%dx%d%s)" % (OW, OH, ", tranches de %d lignes" % sh if sh else ""), "info")
         while not stop.is_set():
             if reader is None:
                 try:
@@ -3102,10 +3108,11 @@ def _osd_run(stop, o):
                 layer.redraws = 0
                 win_t, win_n, win_ms = time.monotonic(), 0, 0.0
     finally:
-        try:
-            writer.close()
-        except Exception:
-            pass
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                pass
         if reader is not None:
             try:
                 reader.close()
@@ -3122,13 +3129,18 @@ def _osd_run(stop, o):
 
 def _osd_supervised(stop, o):
     """Le fil OSD ne doit pas mourir en silence : relance après une exception, tant qu'il est voulu."""
+    delay = 0.5
     while not stop.is_set():
+        t0 = time.monotonic()
         try:
             _osd_run(stop, o)
         except Exception:
             import traceback
-            log("OSD : exception — relance dans 1 s\n%s" % traceback.format_exc(), "error")
-            stop.wait(1.0)
+            # Une erreur de configuration ne se corrige pas seule : délai doublé jusqu'à 30 s,
+            # remis à 1 s si le fil a tenu une minute.
+            delay = 1.0 if time.monotonic() - t0 > 60 else min(30.0, delay * 2)
+            log("OSD : exception — relance dans %d s\n%s" % (delay, traceback.format_exc()), "error")
+            stop.wait(delay)
 
 
 def _osd_apply_cfg(new, persist=True):

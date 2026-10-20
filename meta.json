@@ -1,7 +1,12 @@
 {
-  "version": "0.41.10",
+  "version": "0.41.11",
   "date": "2026-10-20",
   "changes": {
+    "OSD : plus de fuite d'instance MXL quand sa sortie ne peut pas être créée (0.41.11)": [
+      "Si la sortie OSD était refusée par libmxl, le fil OSD était relancé chaque seconde et laissait à chaque fois une instance MXL ouverte (un fil et un descripteur inotify). Le même défaut, dans les images fixes, a épuisé le quota inotify de dell-1 le 2026-10-20 : plus aucun conteneur MXL n'y démarrait. L'instance est désormais toujours refermée, et les relances s'espacent jusqu'à 30 s.",
+      "Le balayage « p » / « i » (forme courte) est compris comme progressif / entrelacé ; libmxl le refusait.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Vignettes des clips déclarées (0.41.10)": [
       "Charger un fichier (`file`, `drop`) déclare `option_thumb` : la vignette de référence de chaque clip (`/thumb?file=`, déjà servie et déjà en lecture autorisée). Les panneaux de workspace montrent les clips en tuiles. Manifeste seul : aucun redéploiement."
     ],
