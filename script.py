@@ -622,9 +622,12 @@ def _load_playlist(name):
 # RETIRÉ : un fichier réseau s'importe dans la base (/api/media/import_share), puis se charge
 # comme n'importe quel média.
 _SIDE_ID_RE = re.compile(r'<media\b[^>]*?\bid="([^"]+)"')
+_SIDE_VER_RE = re.compile(r'<media\b[^>]*?\bversion="([^"]+)"')
 _ASSET_RESCAN_S = 5.0
 _asset_lock = threading.Lock()
-_asset_idx = {{"map": {{}}, "t": 0.0, "dirty": True}}
+# map : {{identité: {{"versions": {{clé: chemin}}, "best": clé}}}} ; rev : {{chemin: clé de version}}.
+_asset_idx = {{"map": {{}}, "rev": {{}}, "t": 0.0, "dirty": True}}
+_fmt_cache = {{}}          # (chemin, mtime, taille) → format sondé (choix de version)
 
 
 def _sidecar_id(full):
@@ -637,8 +640,59 @@ def _sidecar_id(full):
         return None
 
 
+def _sidecar_info(full):
+    """(identité, clé de version) écrites dans le sidecar ; version absente = l'original."""
+    try:
+        with open(full + ".xml", "r", encoding="utf-8", errors="replace") as f:
+            head = f.read(1 << 16)
+    except OSError:
+        return None, None
+    m = _SIDE_ID_RE.search(head)
+    if not m:
+        return None, None
+    v = _SIDE_VER_RE.search(head)
+    return m.group(1), (v.group(1) if v else "original")
+
+
+def _fmt_of(rel):
+    """Format sondé d'une copie (mémorisé tant que le fichier ne change pas)."""
+    full = os.path.join(MEDIA_ROOT, rel)
+    try:
+        st = os.stat(full)
+    except OSError:
+        return None
+    k = (rel, st.st_mtime, st.st_size)
+    if k not in _fmt_cache:
+        _fmt_cache[k] = _probe(full)
+    return _fmt_cache[k]
+
+
+def _fmt_matches(f):
+    """Ce format est-il CELUI de la sortie (taille, cadence d'images, balayage) ?"""
+    if not f or not f.get("width"):
+        return False
+    rate = FPS_NUM / float(FPS_DEN)
+    return (f["width"], f["height"]) == (WIDTH, HEIGHT) and abs((f.get("fps") or 0) - rate) < 0.01 \
+        and bool(f.get("interlaced")) == INTERLACED
+
+
+def _best_version(vers):
+    """★ CHOIX AUTOMATIQUE DE LA VERSION (0.41.8). Le player lisait la PREMIÈRE copie portant
+    l'identité, dans l'ordre alphabétique du volume : l'original ou n'importe quelle version, au
+    hasard des noms. Règle : la version AU FORMAT DE LA SORTIE si elle existe (l'original d'abord
+    s'il l'est), sinon l'original, sinon la première trouvée."""
+    if len(vers) == 1:
+        return next(iter(vers))
+    order = (["original"] if "original" in vers else []) + sorted(k for k in vers if k != "original")
+    for k in order:
+        if _fmt_matches(_fmt_of(vers[k])):
+            return k
+    return order[0]
+
+
 def _asset_scan():
-    """{{identité: chemin relatif}} des médias du volume qui en portent une."""
+    """Index des médias du volume qui portent une identité : leurs copies PAR VERSION et la version
+    à lire (cf. _best_version)."""
     out = {{}}
     for root, dirs, files in os.walk(MEDIA_ROOT):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
@@ -649,27 +703,45 @@ def _asset_scan():
             media = fn[:-4]
             if media not in names or not media.lower().endswith(MEDIA_EXTS):
                 continue
-            aid = _sidecar_id(os.path.join(root, media))
-            if aid and aid not in out:
-                out[aid] = os.path.relpath(os.path.join(root, media), MEDIA_ROOT)
-    return out
+            aid, ver = _sidecar_info(os.path.join(root, media))
+            if aid:
+                vers = out.setdefault(aid, {{"versions": {{}}}})["versions"]
+                vers.setdefault(ver, os.path.relpath(os.path.join(root, media), MEDIA_ROOT))
+    rev = {{}}
+    for aid, e in out.items():
+        e["best"] = _best_version(e["versions"])
+        for k, rel in e["versions"].items():
+            rev[rel] = k
+    return out, rev
 
 
 def _asset_refresh():
-    m = _asset_scan()
+    m, rev = _asset_scan()
     with _asset_lock:
-        _asset_idx.update(map=m, t=time.time(), dirty=False)
+        _asset_idx.update(map=m, rev=rev, t=time.time(), dirty=False)
     return m
 
 
-def _asset_find(aid):
-    """Chemin (relatif au volume) de la copie de `aid` présente ici, ou None. Ne parcourt JAMAIS
-    le volume (appelé depuis les requêtes) : un chemin connu qui a disparu marque l'index à
-    refaire, et _asset_watch le refait dans la seconde."""
+def _version_of_path(rel):
+    """Clé de version de la copie `rel` ("original" si elle n'en porte pas), None si inconnue."""
+    with _asset_lock:
+        return _asset_idx["rev"].get(rel)
+
+
+def _asset_find(aid, version=None):
+    """Chemin (relatif au volume) de la copie de `aid` présente ici, ou None : la version demandée,
+    sinon celle au format de la sortie (cf. _best_version). Ne parcourt JAMAIS le volume (appelé
+    depuis les requêtes) : un chemin connu qui a disparu marque l'index à refaire, et _asset_watch
+    le refait dans la seconde."""
     if not aid:
         return None
     with _asset_lock:
-        rel = _asset_idx["map"].get(aid)
+        e = _asset_idx["map"].get(aid)
+    if e is None:
+        return None
+    rel = e["versions"].get(version) if version else None
+    if rel is None:
+        rel = e["versions"].get(e["best"])
     if rel is None:
         return None
     # Un stat seulement (appelé à chaque /state, pour chaque entrée) : un AUTRE média posé au même
@@ -687,7 +759,7 @@ def _entry_path(it):
     aid = it.get("asset")
     if not aid:
         return it.get("file") or ""
-    rel = _asset_find(aid)
+    rel = _asset_find(aid, it.get("version"))
     if rel:
         it["file"] = rel
         return rel
@@ -1040,7 +1112,7 @@ def _probe(path):
     try:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-             "stream=width,height,r_frame_rate", "-show_entries", "format=duration",
+             "stream=width,height,r_frame_rate,field_order", "-show_entries", "format=duration",
              "-of", "json", path],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
         info = json.loads(out.stdout.decode("utf-8", "replace") or "{{}}")
@@ -1054,7 +1126,8 @@ def _probe(path):
         h = int(st.get("height") or 0)
         num, _, den = (st.get("r_frame_rate") or "0/1").partition("/")
         fps = (float(num) / float(den)) if float(den or 0) else 0.0
-        return {{"width": w, "height": h, "fps": round(fps, 3), "duration": dur}}
+        il = str(st.get("field_order") or "").lower() in ("tt", "bb", "tb", "bt")
+        return {{"width": w, "height": h, "fps": round(fps, 3), "interlaced": il, "duration": dur}}
     except Exception:
         return None
 
@@ -3151,6 +3224,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "source": m.get("source"),
                 "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "rate": [FPS_NUM, FPS_DEN], "scan": SCAN}},
                 "format_warning": m.get("format_warning", ""),
+                # Version LUE du média chargé (« original » ou une clé de version ; None = fichier sans
+                # identité) : la console dit si l'antenne lit l'original ou une copie transcodée.
+                "version": _version_of_path(s.get("file") or ""),
                 # Sortie OSD : réglages, flux (absent = désactivé), coût mesuré (cf. _osd_run).
                 "osd": _osd["cfg"], "osd_enabled": bool((_osd["cfg"] or {{}}).get("enabled")),
                 "osd_flow": OSD_SHM if (_osd["cfg"] or {{}}).get("enabled") else None,

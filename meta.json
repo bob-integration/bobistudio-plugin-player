@@ -1,7 +1,13 @@
 {
-  "version": "0.41.7",
+  "version": "0.41.8",
   "date": "2026-10-20",
   "changes": {
+    "La bonne version d'un média, et « Transcoder au format du player » (0.41.8)": [
+      "Le player lit la VERSION d'un média qui est au format de sa sortie (taille, cadence, balayage), l'original d'abord s'il l'est, sinon l'original. Avant, il lisait la première copie portant l'identité du média dans l'ordre alphabétique du volume — l'original ou n'importe quelle version, au hasard des noms.",
+      "Ce qui est lu est dit en clair : « original » ou « version hd1080p50 » à côté du nom du média chargé (/state publie `version`), « ↳ version … » sur la ligne de playlist, et la colonne Compatibilité de la bibliothèque (« ✓ version hd1080p50 »). Un média dont une version est au format n'est plus signalé ⚠.",
+      "Menu d'un média signalé : « Transcoder au format du player (1920×1080 50p)… » — une version créée à partir de l'original par la ferme de transcodage (XDCAM HD422 en 1080 ou 720p, ProRes 422 sinon), clé de version d'après le format (« hd1080p50 », « hd1080i50 »).",
+      "Choix de version : nécessite un redéploiement du player (le conteneur indexe désormais la version de chaque copie)."
+    ],
     "Clip pas au format de la sortie : signalé (0.41.7)": [
       "Un clip dont la résolution, la cadence ou le balayage diffère de la sortie du player est signalé par un ⚠ : sur sa ligne de playlist (la raison en clair, p. ex. « 3840×2160 au lieu de 1920×1080 · 29.97 i/s au lieu de 50 »), dans la bibliothèque ouverte depuis le player (« format ≠ sortie ») et par une fenêtre au chargement, « Charger quand même » ou « Annuler ». Rien n'est refusé : le player convertit à la volée, sans garantie de fluidité.",
       "Bibliothèque : bouton « Compatibles seulement », qui masque les médias signalés (préférence par poste). Un fichier sans fiche dans la base reste affiché : son format n'est pas connu, la fenêtre de chargement le vérifie.",

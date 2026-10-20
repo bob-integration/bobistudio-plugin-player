@@ -416,6 +416,9 @@
 /* ── Playlist par identité : média sans copie sur ce nœud ── */
 .plb-pl-table tr.missing .plb-nm { color:var(--text-muted); }
 .plb-pl-fmt { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; background:var(--status-warning-bg); color:var(--status-warning-fg); }
+.plb-pl-ver { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; background:var(--accent-soft); color:var(--accent); }
+.plb-ver-tag { font-size:0.7em; font-weight:500; padding:1px 6px; border-radius:3px; margin-left:6px; vertical-align:middle; background:var(--bg-hover); color:var(--text-muted); }
+.plb-ver-tag.copy { background:var(--accent-soft); color:var(--accent); }
 .plb-pl-avail { font-size:0.7em; padding:1px 5px; border-radius:3px; margin-left:4px; white-space:nowrap; }
 .plb-pl-avail.run { background:var(--accent-soft); color:var(--accent); }
 .plb-pl-avail.off { background:var(--status-stopped-bg); color:var(--status-stopped-fg); cursor:pointer; }

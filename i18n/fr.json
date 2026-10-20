@@ -329,5 +329,14 @@
   "plugin.player.fmt_confirm_t": "Format différent de la sortie",
   "plugin.player.fmt_confirm": "« {n} » n'est pas au format de ce player ({o}) : {g}. Il sera converti à la volée, sans garantie de fluidité : images répétées ou saccadées, et son abandonné si la conversion ne suit pas.",
   "plugin.player.fmt_confirm_ok": "Charger quand même",
-  "plugin.player.fmt_confirm_cancel": "Annuler"
+  "plugin.player.fmt_confirm_cancel": "Annuler",
+  "plugin.player.ver_original": "original",
+  "plugin.player.ver_copy": "version {k}",
+  "plugin.player.ver_tip": "Copie transcodée de l'original, au format de la sortie : c'est elle que le player lit.",
+  "plugin.player.ver_orig_tip": "Le fichier original du média",
+  "plugin.player.tc_menu": "Transcoder au format du player ({o})…",
+  "plugin.player.tc_title": "Transcoder au format du player",
+  "plugin.player.tc_msg": "Créer la version « {k} » de « {n} » : {o}, {p}, à partir de l'original. Le média garde sa fiche ; le player lira cette version automatiquement dès qu'elle sera prête.",
+  "plugin.player.tc_ok": "Transcoder",
+  "plugin.player.tc_started": "Transcodage lancé (job n° {j}) : la version « {k} » apparaîtra dans la fiche du média quand elle sera prête."
 }

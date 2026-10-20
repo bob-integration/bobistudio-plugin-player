@@ -161,6 +161,44 @@ window.MXLPlugins["player"] = {
         g.push(il ? T('plugin.player.fmt_gap_il','entrelacé, sortie progressive') : T('plugin.player.fmt_gap_p','progressif, sortie entrelacée'));
       return g;
     }
+    // VERSIONS (0.41.8) : un média peut avoir des versions transcodées (même fiche). Le player lit
+    // celle qui est au format de sa sortie (choix fait dans le conteneur, cf. _best_version) ; la
+    // liste des médias en donne le format (`version_video`) pour le dire AVANT de charger.
+    const vInfo = v => v ? {width:v.width||0, height:v.height||0, fps:v.fps||0, scan:v.scan||''} : null;
+    function bestVersion(a){
+      if(!a) return {key:null, gaps:[]};
+      const g=formatGaps(techInfo(a.tech)); if(!g.length) return {key:'original', gaps:[]};
+      for(const [k,v] of Object.entries(a.version_video||{})) if(!formatGaps(vInfo(v)).length) return {key:k, gaps:[]};
+      return {key:null, gaps:g};
+    }
+    const verLabel = k => !k || k==='original' ? T('plugin.player.ver_original','original') : T('plugin.player.ver_copy','version {k}').replace('{k}', k);
+    // Clé de version d'une sortie au format du player : « hd1080p50 », « hd1080i50 », « uhd2160p2997 »…
+    function outVersionKey(){ const o=outFormat();
+      const cls = o.h>1080 ? 'uhd' : o.h>=720 ? 'hd' : 'sd';
+      const r = o.il ? 2*o.fps : o.fps;
+      return (cls + o.h + (o.il ? 'i' : 'p') + fmtRate(r).replace('.', '')).slice(0, 16); }
+    // Cadence au vocabulaire du transcodeur (« 50p », « 50i » compte les CHAMPS, « 29.97p »).
+    function outCadence(){ const o=outFormat(); return o.il ? fmtRate(2*o.fps)+'i' : fmtRate(o.fps)+'p'; }
+    // Format de diffusion : XDCAM HD422 (MPEG-2 50 Mb/s, le plus léger à décoder) quand la taille
+    // le permet, ProRes 422 sinon (taille libre, entrelacé possible).
+    function outPreset(){ const o=outFormat();
+      return ((o.w===1920 && o.h===1080) || (o.w===1280 && o.h===720 && !o.il)) ? 'xdcam_hd422' : 'prores_422'; }
+    async function transcodeForOutput(a){
+      const o=outFormat(), key=outVersionKey(), name=(a.meta||{}).title || a.name;
+      const ok = window.mxlConfirm && await window.mxlConfirm({title:T('plugin.player.tc_title','Transcoder au format du player'),
+        message:T('plugin.player.tc_msg','Créer la version « {k} » de « {n} » : {o}, {p}, à partir de l\'original. Le média garde sa fiche ; le player lira cette version automatiquement dès qu\'elle sera prête.')
+          .replace('{k}', key).replace('{n}', name).replace('{o}', outLabel(o)).replace('{p}', outPreset()==='xdcam_hd422' ? 'XDCAM HD422' : 'ProRes 422'),
+        confirmLabel:T('plugin.player.tc_ok','Transcoder'), cancelLabel:T('plugin.player.fmt_confirm_cancel','Annuler')});
+      if(!ok) return;
+      try{
+        const r=await fetch('/api/transcode-farm/jobs',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({source:{kind:'asset', asset_id:a.id, version:'original'}, type:'video',
+                               params:{preset:outPreset(), width:o.w, height:o.h, cadence:outCadence(), version:key}})});
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok || d.ok===false){ toast(d.error || ('HTTP '+r.status),'error'); return; }
+        toast(T('plugin.player.tc_started','Transcodage lancé (job n° {j}) : la version « {k} » apparaîtra dans la fiche du média quand elle sera prête.').replace('{j}', d.id).replace('{k}', key),'info');
+      }catch(e){ toast(String(e.message||e),'error'); }
+    }
     function fmtDur(s){ if(!(s>0)) return '—'; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
       return (h? h+':'+String(m).padStart(2,'0') : m)+':'+String(x).padStart(2,'0'); }
     function fmtFmt(i){ if(!i) return ''; if(!i.width) return i.audio&&i.audio.length ? T('plugin.player.lib_audio_only','audio seul') : '';
@@ -190,8 +228,13 @@ window.MXLPlugins["player"] = {
     // Homonymes (plusieurs médias du même nom) : le projet — à défaut nœud · dossier — en petit à côté,
     // comme dans la bibliothèque (`homonyms` / `name_hint` rendus par la recherche, classe .ml-hom).
     const infoOfEntry = e => { if(!e) return null; const a=assetOfEntry(e); return (a && techInfo(a.tech)) || _finfo[e.file] || null; };
+    // Écarts de format de ce que le player LIRA pour cette entrée (une version au format efface l'avertissement).
+    function entryGaps(e){ const a=assetOfEntry(e); if(a) return bestVersion(a).gaps; return formatGaps(infoOfEntry(e)); }
     function fmtTag(e){
-      const g=formatGaps(infoOfEntry(e)); if(!g.length) return '';
+      const a=assetOfEntry(e), bv=a ? bestVersion(a) : null;
+      if(bv && bv.key && bv.key!=='original')
+        return ` <span class="plb-pl-ver" title="${esc(T('plugin.player.ver_tip','Copie transcodée de l\'original, au format de la sortie : c\'est elle que le player lit.'))}">↳ ${esc(verLabel(bv.key))}</span>`;
+      const g=entryGaps(e); if(!g.length) return '';
       const tip=T('plugin.player.fmt_gap_tip','Pas au format de la sortie ({o}) : converti à la volée, sans garantie de fluidité.').replace('{o}', outLabel(outFormat()));
       return ` <span class="plb-pl-fmt" title="${esc(tip)}">⚠ ${esc(g.join(' · '))}</span>`;
     }
@@ -209,7 +252,12 @@ window.MXLPlugins["player"] = {
                {id:'add', label:T('plugin.player.lib_add','+ Playlist'), needsLocal:false, multi:true}],
       onAction:(id, m)=>{ if(id==='load') dropOne(entryOf(m)); else addEntries([entryOf(m)]); },
       current:()=>S.file||'',
-      flag:a=>{ const g=formatGaps(techInfo(a.tech)); return g.length ? {label:'⚠ '+T('plugin.player.fmt_flag','format ≠ sortie'), title:g.join(' · ')} : null; },
+      flag:a=>{ const bv=bestVersion(a);
+        if(bv.gaps.length) return {label:'⚠ '+T('plugin.player.fmt_flag','format ≠ sortie'), title:bv.gaps.join(' · ')};
+        if(bv.key && bv.key!=='original') return {ok:true, label:'✓ '+verLabel(bv.key), title:T('plugin.player.ver_tip','Copie transcodée de l\'original, au format de la sortie : c\'est elle que le player lit.')};
+        return null; },
+      rowMenu:r=>{ const a=r && r.asset; if(!a || !(techInfo(a.tech)||{}).width || !bestVersion(a).gaps.length) return [];
+        return [{label:T('plugin.player.tc_menu','Transcoder au format du player ({o})…').replace('{o}', outLabel(outFormat())), run:()=>transcodeForOutput(a)}]; },
       extraTabs:[{id:'recent', label:T('plugin.player.lib_tab_recent','Récents'), rows: async ()=>{
         await loadFiles();
         return _recent.map(p=>{ const f=_files.find(x=>x.path===p); return f ? {path:p, size:f.size} : {path:p, gone:!/^https?:/.test(p)}; }); }}],
@@ -282,7 +330,7 @@ window.MXLPlugins["player"] = {
     async function dropOne(e, retried){
       if(!e || !(e.file||e.asset)){ toast(T('plugin.player.lib_pick','Indiquez un fichier'),'warning'); return; }
       const name = entryName(e);
-      const gaps = retried ? [] : formatGaps(infoOfEntry(e));
+      const gaps = retried ? [] : entryGaps(e);
       if(gaps.length && window.mxlConfirm){
         const ok = await window.mxlConfirm({title:T('plugin.player.fmt_confirm_t','Format différent de la sortie'),
           message:T('plugin.player.fmt_confirm','« {n} » n\'est pas au format de ce player ({o}) : {g}. Il sera converti à la volée, sans garantie de fluidité : images répétées ou saccadées, et son abandonné si la conversion ne suit pas.')
@@ -329,11 +377,16 @@ window.MXLPlugins["player"] = {
     let _ldSig='';
     function renderLoaded(){
       syncView();
-      const f=S.file||'', asset=ml.byPath(f);
-      const i=(asset && techInfo(asset.tech)) || _finfo[f] || (_files.find(x=>x.path===f)||{}).info;
+      const f=S.file||'', asset=(S.asset && (ml.assets()||[]).find(x=>x.id===S.asset)) || ml.byPath(f);
+      const ver=S.version || null, isCopy=!!(ver && ver!=='original');
+      const i=(isCopy && asset && vInfo((asset.version_video||{})[ver])) ? Object.assign({}, techInfo(asset.tech), vInfo(asset.version_video[ver]))
+            : (asset && techInfo(asset.tech)) || _finfo[f] || (_files.find(x=>x.path===f)||{}).info;
       const lf=_files.find(x=>x.path===f);
-      const sig=f+'|'+(i?1:0)+'|'+(lf?lf.thumb||1:0)+'|'+(asset?asset.id+(asset.thumb&&asset.thumb.v)+asset.updated_at:''); if(sig===_ldSig) return; _ldSig=sig;
-      $('.plb-mv-name').innerHTML = f ? esc(asset ? ((asset.meta||{}).title || asset.name) : (S.title || mediaName(baseName(f)))) + homHint({file:f, asset:S.asset||null})
+      const sig=f+'|'+(i?1:0)+'|'+(lf?lf.thumb||1:0)+'|'+(asset?asset.id+(asset.thumb&&asset.thumb.v)+asset.updated_at:'')+'|'+ver; if(sig===_ldSig) return; _ldSig=sig;
+      // ORIGINAL ou COPIE MODIFIÉE : dit en clair à côté du nom (décision du 2026-10-20 — une version
+      // transcodée vit sous la fiche de l'original, il faut savoir laquelle passe à l'antenne).
+      const verTag = ver ? ` <span class="plb-ver-tag${isCopy ? ' copy' : ''}" title="${esc(isCopy ? T('plugin.player.ver_tip','Copie transcodée de l\'original, au format de la sortie : c\'est elle que le player lit.') : T('plugin.player.ver_orig_tip','Le fichier original du média'))}">${esc(isCopy ? verLabel(ver) : T('plugin.player.ver_original','original'))}</span>` : '';
+      $('.plb-mv-name').innerHTML = f ? esc(asset ? ((asset.meta||{}).title || asset.name) : (S.title || mediaName(baseName(f)))) + homHint({file:f, asset:S.asset||null}) + verTag
                                      : esc(T('plugin.player.lib_nothing','Aucun média chargé'));
       $('.plb-mv-path').textContent = f || '—';
       $('.plb-mv-empty').hidden = !!f;

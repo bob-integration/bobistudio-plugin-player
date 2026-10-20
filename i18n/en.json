@@ -329,5 +329,14 @@
   "plugin.player.fmt_confirm_t": "Format differs from the output",
   "plugin.player.fmt_confirm": "\"{n}\" is not in this player's format ({o}): {g}. It will be converted on the fly, with no guarantee of smooth playback: repeated or jerky frames, and audio dropped if the conversion cannot keep up.",
   "plugin.player.fmt_confirm_ok": "Load anyway",
-  "plugin.player.fmt_confirm_cancel": "Cancel"
+  "plugin.player.fmt_confirm_cancel": "Cancel",
+  "plugin.player.ver_original": "original",
+  "plugin.player.ver_copy": "version {k}",
+  "plugin.player.ver_tip": "Transcoded copy of the original, in the output format: this is what the player plays.",
+  "plugin.player.ver_orig_tip": "The media's original file",
+  "plugin.player.tc_menu": "Transcode to the player format ({o})…",
+  "plugin.player.tc_title": "Transcode to the player format",
+  "plugin.player.tc_msg": "Create version \"{k}\" of \"{n}\": {o}, {p}, from the original. The media keeps its record; the player will play this version automatically as soon as it is ready.",
+  "plugin.player.tc_ok": "Transcode",
+  "plugin.player.tc_started": "Transcode started (job #{j}): version \"{k}\" will appear on the media record when it is ready."
 }
