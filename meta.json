@@ -4,6 +4,7 @@
   "changes": {
     "Clip pas au format de la sortie : signalé (0.41.7)": [
       "Un clip dont la résolution, la cadence ou le balayage diffère de la sortie du player est signalé par un ⚠ : sur sa ligne de playlist (la raison en clair, p. ex. « 3840×2160 au lieu de 1920×1080 · 29.97 i/s au lieu de 50 »), dans la bibliothèque ouverte depuis le player (« format ≠ sortie ») et par une fenêtre au chargement, « Charger quand même » ou « Annuler ». Rien n'est refusé : le player convertit à la volée, sans garantie de fluidité.",
+      "Bibliothèque : bouton « Compatibles seulement », qui masque les médias signalés (préférence par poste). Un fichier sans fiche dans la base reste affiché : son format n'est pas connu, la fenêtre de chargement le vérifie.",
       "Raison (recette du 2026-10-20) : un clip AV1 4K 29,97 i/s sur une sortie 1080p50 ne produisait que 12 à 16 images neuves par seconde et perdait son son, sans que rien ne le dise.",
       "Un 1080i50 sur une sortie 1080p50 n'est signalé que pour son balayage (même cadence de champs).",
       "/state publie la cadence EXACTE de sortie (output.rate) : une sortie 29,97 n'est plus comparée à 30. Effective au prochain déploiement ; d'ici là, l'interface compare à la cadence arrondie."

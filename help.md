@@ -158,7 +158,7 @@ La sortie vidéo peut être publiée **bande par bande** au lieu d'attendre l'im
 
 - Les durées des clips sont sondées par ffprobe à la mise en playlist
 - Formats supportés : mp4, mkv, mov, mxf, avi, ts, m2ts, et URL http(s)
-- **Clip pas au format de la sortie** : un clip dont la résolution, la cadence ou le balayage diffère de la sortie du player est signalé par un **⚠** — sur sa ligne de playlist, dans la bibliothèque ouverte depuis le player (« format ≠ sortie », le détail au survol) et par une fenêtre au chargement (« Charger quand même » / « Annuler »). Le player le convertit à la volée, au processeur, sans garantie : une cadence non multiple de la sortie (29,97 ou 24 i/s vers 50) est répétée de façon irrégulière, un clip entrelacé n'est pas désentrelacé, et un fichier très lourd à décoder (4K, AV1) peut décrocher — image saccadée, son abandonné. Pour une lecture sûre, convertir le clip au format de la sortie avec le Transcoder.
+- **Clip pas au format de la sortie** : un clip dont la résolution, la cadence ou le balayage diffère de la sortie du player est signalé par un **⚠** — sur sa ligne de playlist, dans la bibliothèque ouverte depuis le player (« format ≠ sortie », le détail au survol) et par une fenêtre au chargement (« Charger quand même » / « Annuler »). Le player le convertit à la volée, au processeur, sans garantie : une cadence non multiple de la sortie (29,97 ou 24 i/s vers 50) est répétée de façon irrégulière, un clip entrelacé n'est pas désentrelacé, et un fichier très lourd à décoder (4K, AV1) peut décrocher — image saccadée, son abandonné. Pour une lecture sûre, convertir le clip au format de la sortie avec le Transcoder. Le bouton **« Compatibles seulement »** de la bibliothèque masque les médias signalés.
 
 ## Sortie OSD
 
