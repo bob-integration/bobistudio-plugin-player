@@ -338,5 +338,14 @@
   "plugin.player.tc_title": "Transcoder au format du player",
   "plugin.player.tc_msg": "Créer la version « {k} » de « {n} » : {o}, {p}, à partir de l'original. Le média garde sa fiche ; le player lira cette version automatiquement dès qu'elle sera prête.",
   "plugin.player.tc_ok": "Transcoder",
-  "plugin.player.tc_started": "Transcodage lancé (job n° {j}) : la version « {k} » apparaîtra dans la fiche du média quand elle sera prête."
+  "plugin.player.tc_started": "Transcodage lancé (job n° {j}) : la version « {k} » apparaîtra dans la fiche du média quand elle sera prête.",
+  "plugin.player.widget_transport": "Lecteur — transport",
+  "plugin.player.w_cmd_err": "Commande refusée : {p} (HTTP {s})",
+  "plugin.player.w_cmd_err_net": "Player injoignable",
+  "plugin.player.w_in_tip": "Point d'entrée à la position courante (I)",
+  "plugin.player.w_out_tip": "Point de sortie à la position courante (O)",
+  "plugin.player.w_clear_tip": "Effacer les points In et Out",
+  "plugin.player.w_next_tip": "Image suivante (→)",
+  "plugin.player.w_end_tip": "Fin (End)",
+  "plugin.player.w_rangeloop_tip": "Boucler la plage In→Out"
 }

@@ -338,5 +338,14 @@
   "plugin.player.tc_title": "Transcode to the player format",
   "plugin.player.tc_msg": "Create version \"{k}\" of \"{n}\": {o}, {p}, from the original. The media keeps its record; the player will play this version automatically as soon as it is ready.",
   "plugin.player.tc_ok": "Transcode",
-  "plugin.player.tc_started": "Transcode started (job #{j}): version \"{k}\" will appear on the media record when it is ready."
+  "plugin.player.tc_started": "Transcode started (job #{j}): version \"{k}\" will appear on the media record when it is ready.",
+  "plugin.player.widget_transport": "Player — transport",
+  "plugin.player.w_cmd_err": "Command refused: {p} (HTTP {s})",
+  "plugin.player.w_cmd_err_net": "Player unreachable",
+  "plugin.player.w_in_tip": "In point at the current position (I)",
+  "plugin.player.w_out_tip": "Out point at the current position (O)",
+  "plugin.player.w_clear_tip": "Clear the In and Out points",
+  "plugin.player.w_next_tip": "Next frame (→)",
+  "plugin.player.w_end_tip": "End (End)",
+  "plugin.player.w_rangeloop_tip": "Loop the In→Out range"
 }

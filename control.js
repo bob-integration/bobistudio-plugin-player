@@ -1152,3 +1152,227 @@ window.MXLPlugins["player"] = {
     try{ this._cleanup && this._cleanup(); }catch(_){}
   }
 };
+
+// ── Bloc « Lecteur — transport » exporté au workspace (ui.widgets, 2026-10-20) ─────────────────
+// Le haut de la console, monté seul dans un panneau : état, timecode, DURÉE / RESTE, badges, barre de
+// position (scrub), Mark In / Out / Clear + boucle In→Out, transport, Loop, vitesses, action de fin.
+// Contrat du workspace : `el` vide, PLUSIEURS montages par page (rien de global, tout sous `el`),
+// une boucle d'état par montage, `unmount()` arrête tout ; `ctx.editMode` : affiché, aucune commande.
+// Touches, interrupteurs, choix de vitesse et liste de fin : contrôles du CATALOGUE partagé
+// (ctl-push, BobiControls). L'écran et la barre de position gardent l'afficheur de la console (.plb-*).
+// Mêmes requêtes que la console (/play, /seek, /speed…) : garder les deux en accord.
+window.MXLPlugins["player"].widgets = {
+  transport: {
+    mount(el, vmid, ctx){
+      ctx = ctx || {};
+      const T = ctx.T || ((k, d) => { const v = window.t ? window.t(k) : k; return (v && v !== k) ? v : (d !== undefined ? d : k); });
+      const toast = ctx.toast || (() => {});
+      const editing = () => typeof ctx.editMode === 'function' ? !!ctx.editMode() : !!ctx.editMode;
+      const BC = window.BobiControls;
+      const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+      const base = `/api/containers/${vmid}/plugin`;
+      const api = (path, body) => fetch(base + path, {method: body === undefined ? 'GET' : 'POST',
+        headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body || {})});
+      let gone = false, S = {}, outFps = 25, dragging = false, pollT = null, tickT = null;
+      const ctls = [];
+      // Commande : rien en édition ; sinon la requête, puis un relevé d'état rapproché.
+      async function cmd(path, body, after){
+        if(editing() || gone) return;
+        try{ const r = await api(path, body || {}); if(!r.ok) toast(T('plugin.player.w_cmd_err', 'Commande refusée : {p} (HTTP {s})').replace('{p}', path).replace('{s}', r.status), 'warning'); }
+        catch(e){ toast(T('plugin.player.w_cmd_err_net', 'Player injoignable'), 'error'); }
+        schedule(after == null ? 300 : after);
+      }
+      const pb = (cls, txt, tip, extra) => `<button type="button" class="ctl-push ctl-push--small ${cls}"${tip ? ` title="${esc(tip)}" aria-label="${esc(tip)}"` : ''}${extra || ''}>${txt}</button>`;
+      el.innerHTML = `<div class="plb plb-w" tabindex="0">
+        <div class="plb-w-group meta" hidden></div>
+        <div class="plb-screen" data-st="stop">
+          <div class="plb-screen-top"><span class="plb-state" data-st="stop"></span><span class="plb-clip">—</span></div>
+          <div class="plb-tc-row">
+            <div class="plb-tc"><span class="plb-tc-pos">00:00:00:00</span></div>
+            <div class="plb-tc-right">
+              <div class="plb-tc-sub">${esc(T('plugin.player.duration_lbl', 'DURÉE'))} <b class="plb-tc-dur">--:--:--:--</b></div>
+              <div class="plb-tc-sub">${esc(T('plugin.player.remaining_lbl', 'RESTE'))} <b class="plb-tc-rem">--:--:--:--</b></div>
+            </div>
+          </div>
+          <div class="plb-badges"><span class="plb-badge plb-b-fps">— fps</span><span class="plb-badge plb-b-src">—</span><span class="plb-badge plb-b-speed">1×</span></div>
+        </div>
+        <div class="plb-timeline-wrap">
+          <div class="plb-timeline" tabindex="0"><div class="plb-tl-tc" hidden></div><div class="plb-range"></div>
+            <div class="plb-mark plb-mark-in" data-l="IN" hidden></div><div class="plb-mark plb-mark-out" data-l="OUT" hidden></div>
+            <div class="plb-progress"></div><div class="plb-playhead"></div></div>
+          <div class="plb-marks-row">
+            ${pb('plb-w-in', '⟦ Mark In', T('plugin.player.w_in_tip', 'Point d\'entrée à la position courante (I)'))}
+            ${pb('plb-w-out', 'Mark Out ⟧', T('plugin.player.w_out_tip', 'Point de sortie à la position courante (O)'))}
+            ${pb('plb-w-clear', 'Clear', T('plugin.player.w_clear_tip', 'Effacer les points In et Out'))}
+            <span class="plb-w-rl"></span>
+            <span class="plb-marks-info"></span>
+          </div>
+        </div>
+        <div class="plb-w-tr">
+          ${pb('plb-w-start', '⏮︎', T('plugin.player.home_tip', 'Début (Home)'))}
+          ${pb('plb-w-stepb', '◀︎ǁ', T('plugin.player.prev_tip', 'Image précédente (←)'))}
+          ${pb('plb-w-cue', 'CUE', T('plugin.player.cue_tip', 'Cue : 1re image'))}
+          ${pb('plb-w-play', '<span class="ctl-led" style="--ctl-led-col:var(--status-running-fg)"></span>▶︎', T('plugin.player.play_tip', 'Lecture (Espace)'))}
+          ${pb('plb-w-pause', '<span class="ctl-led" style="--ctl-led-col:var(--status-warning-fg)"></span>⏸︎', T('plugin.player.pause_tip', 'Pause (Espace)'))}
+          ${pb('plb-w-stepf', 'ǁ▶︎', T('plugin.player.w_next_tip', 'Image suivante (→)'))}
+          ${pb('plb-w-end', '⏭︎', T('plugin.player.w_end_tip', 'Fin (End)'))}
+          <span class="plb-w-loop"></span>
+          <span class="plb-w-sp"></span>
+          <span class="plb-w-ea"></span>
+        </div>
+      </div>`;
+      const root = el.firstElementChild;
+      const $ = s => root.querySelector(s);
+      const setText = (n, v) => { if(n && n.textContent !== v) n.textContent = v; };
+      const setStyle = (n, k, v) => { if(n && n.style[k] !== v) n.style[k] = v; };
+      const setHidden = (n, v) => { v = !!v; if(n && n.hidden !== v) n.hidden = v; };
+      const tc = sec => PlayerTC.fmt(sec, outFps);
+
+      // Contrôles du catalogue. `src === 'user'` seulement : un set() au relevé d'état ne renvoie rien.
+      const mk = (kind, host, opts, onUser) => {
+        if(!BC) return null;
+        const c = BC.create(kind, $(host), opts); ctls.push(c);
+        c.on('change', (v, m) => { if(!m || m.source === 'user') onUser(v); });
+        return c;
+      };
+      const rlCtl = mk('toggle', '.plb-w-rl', {label: 'In→Out', size: 'small', led: true}, v => cmd('/rangeloop', {on: !!v}));
+      const loopCtl = mk('toggle', '.plb-w-loop', {label: 'Loop', size: 'small', led: true}, v => cmd('/loop', {loop: !!v}));
+      const SPEEDS = [0.25, 0.5, 1, 2, 4];
+      const spCtl = mk('buttons', '.plb-w-sp', {label: T('plugin.player.speed_tip', 'Vitesse de lecture'), showLabel: false,
+        options: SPEEDS.map(x => ({value: String(x), label: x + '×'})), value: '1'}, v => v != null && cmd('/speed', {speed: parseFloat(v)}, 400));
+      const eaCtl = mk('select', '.plb-w-ea', {label: T('plugin.player.end_action_tip', 'Action en fin de média'), showLabel: false,
+        options: [['freeze', 'end_freeze', 'Fin : Freeze'], ['black', 'end_black', 'Fin : Noir'], ['loop', 'end_loop', 'Fin : Boucle'], ['next', 'end_next', 'Fin : Suivant']]
+          .map(([v, k, d]) => ({value: v, label: T('plugin.player.' + k, d)})), value: 'freeze'}, v => cmd('/endaction', {mode: v}));
+      const rlTip = $('.plb-w-rl button'); if(rlTip) rlTip.title = T('plugin.player.w_rangeloop_tip', 'Boucler la plage In→Out');
+
+      const on = (sel, fn) => { const n = $(sel); if(n) n.addEventListener('click', fn); };
+      on('.plb-w-play', () => cmd('/play', {}, 150));
+      on('.plb-w-pause', () => cmd('/pause', {}, 150));
+      on('.plb-w-cue', () => cmd('/cue', {}, 400));
+      on('.plb-w-start', () => cmd('/seek', {seconds: 0}, 400));
+      on('.plb-w-end', () => S.recording_source ? cmd('/chase_live', {}, 400) : cmd('/seek', {seconds: Math.max(0, (S.duration || 0) - 0.1)}, 400));
+      on('.plb-w-stepb', () => cmd('/step', {frames: -1}, 300));
+      on('.plb-w-stepf', () => cmd('/step', {frames: 1}, 300));
+      on('.plb-w-in', () => cmd('/in', {}));
+      on('.plb-w-out', () => cmd('/out', {}));
+      on('.plb-w-clear', () => cmd('/clearmarks', {}));
+
+      // Barre de position : survol = timecode visé ; glisser = scrub, la position part au relâcher.
+      const tl = $('.plb-timeline'), tlTc = $('.plb-tl-tc');
+      const ratio = ev => { const r = tl.getBoundingClientRect(); return r.width > 0 ? Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) : 0; };
+      const setProgress = r => { r = Math.round(r * 10) / 10; setStyle($('.plb-progress'), 'transform', 'scaleX(' + (r / 100) + ')'); setStyle($('.plb-playhead'), 'left', r + '%'); };
+      const showTip = ev => { const d = S.duration || 0; if(d <= 0){ tlTc.hidden = true; return; }
+        const k = ratio(ev); tlTc.hidden = false; tlTc.style.left = (k * 100) + '%'; tlTc.textContent = tc(k * d).slice(0, 11); };
+      tl.addEventListener('pointermove', ev => { if(!dragging) showTip(ev); });
+      tl.addEventListener('pointerleave', () => { if(!dragging) tlTc.hidden = true; });
+      tl.addEventListener('pointerdown', ev => {
+        const d = S.duration || 0; if(d <= 0 || editing()) return;
+        dragging = true; try{ tl.setPointerCapture(ev.pointerId); }catch(_){}
+        const upd = e => { setProgress(ratio(e) * 100); showTip(e); };
+        upd(ev);
+        const up = e => { dragging = false; try{ tl.releasePointerCapture(ev.pointerId); }catch(_){}
+          tl.removeEventListener('pointermove', upd); tl.removeEventListener('pointerup', up); tl.removeEventListener('pointercancel', up);
+          tlTc.hidden = true; cmd('/seek', {seconds: ratio(e) * d}, 400); };
+        tl.addEventListener('pointermove', upd); tl.addEventListener('pointerup', up); tl.addEventListener('pointercancel', up);
+      });
+
+      // Raccourcis : seulement quand CE bloc a le focus (deux lecteurs sur la page).
+      const onKey = e => {
+        if(['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName || '')) return;
+        const k = e.key, go = (p, b, a) => { e.preventDefault(); cmd(p, b, a); };
+        if(k === ' ') go(S.playing ? '/pause' : '/play', {}, 150);
+        else if(k === 'ArrowRight') go('/step', {frames: 1});
+        else if(k === 'ArrowLeft') go('/step', {frames: -1});
+        else if(k === 'i' || k === 'I') go('/in', {});
+        else if(k === 'o' || k === 'O') go('/out', {});
+        else if(k === 'Home') go('/seek', {seconds: 0});
+        else if(k === 'End') go('/seek', {seconds: Math.max(0, (S.duration || 0) - 0.1)});
+      };
+      root.addEventListener('keydown', onKey);
+
+      // Groupe de lecture / lecture synchrone : un geste ici reprend ce player à son groupe — le dire.
+      [['/api/playout_groups/member/', 'group_banner', 'Sortie {l} du groupe de lecture « {n} » : le groupe la charge et la lance — pilotez-la depuis le groupe.'],
+       ['/api/sync_groups/member/', 'sync_banner', 'Canal {l} de la lecture synchrone « {n} » : un geste de transport ici le fait sortir de la lecture commune — pilotez-le depuis le groupe.']]
+        .forEach(([u, k, d]) => fetch(u + vmid).then(r => r.ok ? r.json() : null).then(j => { const g = j && j.group, b = $('.plb-w-group');
+          if(!g || !b || gone) return; b.textContent = T('plugin.player.' + k, d).replace('{l}', g.letter).replace('{n}', g.name); b.hidden = false; }).catch(() => {}));
+
+      // Horloge d'affichage : TC et position interpolés entre deux relevés (comme la console).
+      let tcBase = 0, tcAt = 0, tcDur = 0, tcPlay = false, tcSpeed = 1;
+      function tick(){
+        if(gone) return;
+        if(!root.isConnected){ stop(); return; }
+        const pos = PlayerTC.position(tcBase, tcAt, performance.now(), tcPlay, tcSpeed, tcDur);
+        setText($('.plb-tc-pos'), tc(pos));
+        setText($('.plb-tc-dur'), tcDur > 0 ? tc(tcDur) : '--:--:--:--');
+        const rem = $('.plb-tc-rem');
+        if(tcDur > 0){ const r = Math.max(0, tcDur - pos); setText(rem, tc(r));
+          rem.classList.toggle('tail-amber', r <= 10 && r > 3 && tcPlay); rem.classList.toggle('tail-red', r <= 3 && tcPlay); }
+        else setText(rem, '--:--:--:--');
+        if(!dragging && tcDur > 0) setProgress(Math.min(100, pos / tcDur * 100));
+        tickT = setTimeout(tick, 80);
+      }
+      function render(s){
+        const dur = s.duration || 0, pos = s.position || 0, k = PlayerTC.stateKey(s);
+        const st = $('.plb-state'); st.dataset.st = k; $('.plb-screen').dataset.st = k;
+        setText(st, T('plugin.player.' + {eof: 'st_eof', play: 'st_playing', pause: 'st_paused', stop: 'st_stopped'}[k], k));
+        setText($('.plb-clip'), s.file || '—'); $('.plb-clip').title = s.file || '';
+        tcBase = pos; tcAt = performance.now(); tcDur = dur; tcPlay = !!s.playing; tcSpeed = s.speed || 1;
+        setText($('.plb-b-fps'), (s.fps || 0) + ' fps');
+        setText($('.plb-b-src'), s.source && s.source.width ? `${s.source.width}×${s.source.height}` : 'src ?');
+        setText($('.plb-b-speed'), (s.speed || 1) + '×');
+        if(!dragging){
+          if(!tcPlay) setProgress(dur > 0 ? Math.min(100, pos / dur * 100) : 0);
+          const im = $('.plb-mark-in'), om = $('.plb-mark-out'), rg = $('.plb-range');
+          if(dur > 0 && s.in_point != null){ setHidden(im, false); setStyle(im, 'left', (s.in_point / dur * 100) + '%'); } else setHidden(im, true);
+          if(dur > 0 && s.out_point != null){ setHidden(om, false); setStyle(om, 'left', (s.out_point / dur * 100) + '%'); } else setHidden(om, true);
+          if(dur > 0 && s.in_point != null && s.out_point != null){ setStyle(rg, 'display', 'block');
+            setStyle(rg, 'left', (s.in_point / dur * 100) + '%'); setStyle(rg, 'width', ((s.out_point - s.in_point) / dur * 100) + '%'); }
+          else setStyle(rg, 'display', 'none');
+        }
+        setText($('.plb-marks-info'), `In ${s.in_point != null ? tc(s.in_point).slice(0, 8) : '—'} · Out ${s.out_point != null ? tc(s.out_point).slice(0, 8) : '—'}`);
+        $('.plb-w-play .ctl-led').classList.toggle('on', !!s.playing);
+        $('.plb-w-pause .ctl-led').classList.toggle('on', !!s.paused && !s.playing);
+        if(rlCtl) rlCtl.set(!!s.range_loop);
+        if(loopCtl) loopCtl.set(!!s.loop);
+        if(spCtl){ const sp = SPEEDS.find(x => Math.abs(x - (s.speed || 1)) < 1e-3); spCtl.set(sp != null ? String(sp) : null); }
+        if(eaCtl && !root.querySelector('.plb-w-ea select:focus')) eaCtl.set(s.end_action || 'freeze');
+      }
+      async function poll(){
+        if(gone) return;
+        if(!root.isConnected){ stop(); return; }
+        let ok = false;
+        try{ const r = await api('/state'); if(r.ok){ S = await r.json(); outFps = (S.output && S.output.fps) || 25; ok = true; } }catch(_){}
+        if(gone) return;
+        if(ok) render(S); else { setText($('.plb-state'), T('plugin.player.state_na', 'état indisponible')); $('.plb-state').dataset.st = 'eof'; }
+        schedule(ok && S.playing ? 250 : (ok ? 1000 : 3000));
+      }
+      function schedule(ms){ if(gone) return; clearTimeout(pollT); pollT = setTimeout(poll, ms); }
+      function stop(){
+        if(gone) return; gone = true;
+        clearTimeout(pollT); clearTimeout(tickT);
+        root.removeEventListener('keydown', onKey);
+        ctls.forEach(c => { try{ c.destroy(); }catch(_){} });
+      }
+      poll(); tick();
+      return {unmount(){ stop(); el.innerHTML = ''; }};
+    }
+  }
+};
+// Logique pure du bloc (sans DOM) — exécutée telle quelle par tests/verif_player_widget_transport.py.
+/* player-tc-core:begin */
+var PlayerTC = {
+  // Timecode HH:MM:SS:FF à la cadence de SORTIE (la console arrondit l'image, plafonnée à fps-1).
+  fmt(sec, fps){
+    fps = Math.max(1, Math.round(fps || 25)); sec = Math.max(0, sec || 0);
+    const p = n => String(Math.floor(n)).padStart(2, '0');
+    let ff = Math.round((sec - Math.floor(sec)) * fps); if(ff >= fps) ff = fps - 1;
+    return `${p(sec / 3600)}:${p(sec % 3600 / 60)}:${p(sec % 60)}:${p(ff)}`;
+  },
+  // Position affichée entre deux relevés : avance au temps écoulé × vitesse en lecture, bornée à la durée.
+  position(base, at, now, playing, speed, dur){
+    const p = base + (playing ? (now - at) / 1000 * (speed || 1) : 0);
+    return dur > 0 ? Math.min(Math.max(0, p), dur) : Math.max(0, p);
+  },
+  stateKey(s){ return s.eof ? 'eof' : s.playing ? 'play' : s.paused ? 'pause' : 'stop'; },
+};
+/* player-tc-core:end */

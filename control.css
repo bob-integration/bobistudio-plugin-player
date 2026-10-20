@@ -451,3 +451,15 @@
 .plb-osd-presets select { max-width:12em; }
 .plb-osd-others { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:6px 0; }
 .plb-osd-stats { padding:6px 12px 9px; font-size:0.78em; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+
+/* ── Bloc « Lecteur — transport » du workspace (widgets.transport) ───────────── */
+/* Un panneau peut être étroit : le timecode suit la largeur du bloc, les rangées passent à la ligne. */
+.plb-w { gap:10px; container-type:inline-size; outline:none; }
+.plb-w .plb-screen { padding:10px 12px; }
+.plb-w .plb-tc-pos { font-size:clamp(1.4em, 7cqi, 2.6em); }
+.plb-w .plb-clip { max-width:70%; }
+.plb-w-group { font-size:0.78em; color:var(--text-muted); }
+.plb-w-tr { display:flex; gap:6px; align-items:center; flex-wrap:wrap;
+    background:var(--bg-elev); border:1px solid var(--border-soft); border-radius:8px; padding:8px; }
+.plb-w-tr .ctl-push, .plb-w .plb-marks-row .ctl-push { gap:5px; }
+.plb-w-sp { margin-left:auto; }
