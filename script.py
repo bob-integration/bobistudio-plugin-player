@@ -1986,7 +1986,9 @@ def _native_sync():
         with metrics_lock:
             metrics["position"] = round(po.get_property("position"), 3)
             metrics["playing"] = po.get_property("playing")
-            metrics["fps"] = round(po.get_property("fps"), 1)
+            metrics["element_fps"] = round(po.get_property("fps"), 1)
+            if not _bus["ok"]:                        # témoin du bus indisponible : repli sur l'élément
+                metrics["fps"] = metrics["element_fps"]
             metrics["fresh_fps"] = round(po.get_property("fresh-fps"), 1)
             metrics["slots_missed"] = po.get_property("slots-missed")
             metrics["repeated_frames"] = po.get_property("repeated-frames")
@@ -3676,6 +3678,60 @@ def _supervised(fn):
             time.sleep(1)
     threading.Thread(target=_run, name=fn.__name__, daemon=True).start()
 
+# ─── Témoin du BUS : ce qui est réellement écrit, lu comme le lirait un consommateur ──────────
+# `fps` venait du compteur de l'élément : il dit ce que l'élément CROIT publier. Le 2026-10-22 une
+# sortie SDI rejouait une trame figée alors que le player annonçait 50 i/s et frame_index 0 — rien,
+# côté player, ne permettait de dire « j'écris » (la cause était chez le consommateur, mais il a
+# fallu le prouver depuis l'aval). Ici : head des flux vidéo et audio lus sur le bus, une fois par
+# seconde ; `fps` = débit vidéo constaté, `frame_index` = head vidéo, `bus_audio_sps` = échantillons/s.
+_bus = {{"ok": False}}
+
+
+def _bus_witness():
+    inst = bobimxl.Instance()
+    vr = ar = None
+    last = None
+    try:
+        while True:
+            time.sleep(1.0)
+            try:
+                if vr is None:
+                    vr = bobimxl.Reader(inst, VIDEO_SHM)
+                if ar is None and A_CHANNELS:
+                    try:
+                        ar = bobimxl.AudioReader(inst, AUDIO_SHM)
+                    except Exception:                                    # noqa: BLE001
+                        ar = None                                        # pas (encore) d'audio
+                hv = vr.head_index()
+                ha = ar.head_index() if ar is not None else None
+            except Exception:                                            # noqa: BLE001
+                vr = ar = None                                           # flux recréé / absent
+                _bus["ok"] = False
+                last = None
+                continue
+            now = time.monotonic()
+            if hv == bobimxl.MXL_UNDEFINED_INDEX:
+                hv = None
+            if ha == bobimxl.MXL_UNDEFINED_INDEX:
+                ha = None
+            if last is not None and hv is not None:
+                dt = now - last[0]
+                vfps = max(0.0, (hv - last[1]) / dt) if last[1] is not None else 0.0
+                asps = (max(0.0, (ha - last[2]) / dt) if (ha is not None and last[2] is not None) else None)
+                with metrics_lock:
+                    metrics["fps"] = round(vfps, 1)
+                    metrics["frame_index"] = int(hv)
+                    metrics["bus_audio_sps"] = None if asps is None else int(asps)
+                _bus["ok"] = True
+            last = (now, hv, ha)
+    finally:
+        _bus["ok"] = False
+        try:
+            inst.close()
+        except Exception:                                                # noqa: BLE001
+            pass
+
+
 if _GENLOCK_OFF_ASKED:
     log("config genlock=off ignorée : le mode non genlocké est retiré depuis 0.24.0", "warning")
 _native_start()
@@ -3691,6 +3747,7 @@ if (state["file"] or "").startswith(ASSET_PREFIX):
     _it0 = _pl_item(state["file"])
     state.update(file=_entry_path(_it0), asset=_it0["asset"])
 _supervised(_asset_watch)
+_supervised(_bus_witness)
 # OSD : désactivé par défaut ; sinon (choix enregistré de l'exploitant) relancé tel quel.
 _osd_apply_cfg(_osd_load(), persist=False)
 

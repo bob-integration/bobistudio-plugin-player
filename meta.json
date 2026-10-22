@@ -1,7 +1,11 @@
 {
-  "version": "0.41.12",
-  "date": "2026-10-20",
+  "version": "0.41.13",
+  "date": "2026-10-22",
   "changes": {
+    "Témoin du bus : ce que le player écrit vraiment (0.41.13)": [
+      "`fps` sur :8080 est désormais le débit vidéo CONSTATÉ sur le bus MXL (head du flux lu comme un consommateur, une fois par seconde), et `frame_index` le head vidéo ; `bus_audio_sps` donne les échantillons audio écrits par seconde. Le compteur de l'élément reste publié en `element_fps`.",
+      "Un player qui n'écrit plus annonce 0 i/s au lieu de 50 : la supervision le voit, sans attendre qu'un consommateur en bout de chaîne s'en aperçoive (22/10). Si le bus n'est pas lisible, `fps` retombe sur le compteur de l'élément."
+    ],
     "Bloc « Lecteur — transport » pour le workspace (0.41.12)": [
       "Le haut de la console du player se pose dans un panneau de workspace (fonction « Lecteur — transport », une par player du projet) : état, timecode, DURÉE / RESTE, fps · définition · vitesse, barre de position avec scrub, Mark In / Mark Out / Clear et boucle In→Out, transport (⏮ ◀| CUE ▶ ⏸ |▶ ⏭), Loop, vitesses 0.25× à 4×, action de fin.",
       "Touches, interrupteurs, vitesses et action de fin : contrôles du catalogue partagé. Plusieurs blocs sur une même page, chacun avec son propre relevé d'état ; les raccourcis clavier ne valent que pour le bloc qui a le focus. En mode édition du workspace, le bloc s'affiche sans envoyer de commande.",
