@@ -3175,6 +3175,9 @@ class MetricsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         with metrics_lock: payload = dict(metrics)
         with ffmpeg_log_lock: payload["ffmpeg_log"] = list(ffmpeg_log)
+        # Avance des index émis sur la grille TAI (bobimxl.index_report, grid_ms en ms signées, positif =
+        # futur) : seul témoin d'une sortie écrite dans le futur, la cadence restant parfaite.
+        payload["index_ahead"] = bobimxl.index_report()
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(payload).encode())
     def log_message(self, *a): pass
