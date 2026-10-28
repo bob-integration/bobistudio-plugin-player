@@ -1831,6 +1831,7 @@ def _native_restart():
     with state_lock:
         f, seek, speed = state["file"], state["seek"], state["speed"]
         ip, op, idx = state["in_point"], state["out_point"], state["pl_index"]
+        cue = bool(state.get("cue"))
         state["gen"] += 1
         gen = state["gen"]
         state["_base"] = float(seek or 0.0)
@@ -1845,6 +1846,13 @@ def _native_restart():
     # ni au cue : sinon il les appliquait à l'ANCIENNE tête (un pas à pas avançait d'une seule
     # image, sur l'ancienne, et la nouvelle restait en pause sans montrer la sienne).
     _nat["restarting"] += 1
+    if cue:
+        # CHARGER SANS LIRE (28/10, rapporté par l'utilisateur : « il se met en lecture un court
+        # instant avant de s'arrêter »). L'image en cours est FIGÉE tout de suite — en pause,
+        # l'élément ne montre aucune image neuve, même d'une autre tête — et le cue n'est armé
+        # qu'au moment de basculer (cf. _native_restart_body). Avant, la nouvelle tête prenait
+        # l'antenne en lecture et le cue n'arrivait qu'au tour suivant du fil de synchronisation.
+        po.set_property("paused", True)
     try:
         # La tête PRÉPARÉE (boucle, clip suivant) ne servira plus : retirée AVANT de créer la
         # nouvelle, sinon trois têtes coexistaient le temps du chargement — en UHD, au-delà des
@@ -1853,12 +1861,12 @@ def _native_restart():
         # pas à pas s'appliquait à l'ancienne tête (+1 image au lieu de +10, vu au banc).
         if armed:
             _native_remove_deck(armed["name"])
-        _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri)
+        _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri, cue)
     finally:
         _nat["restarting"] -= 1
 
 
-def _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri):
+def _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri, cue=False):
     if not uri:
         po.set_property("active-deck", "")
         _native_drop_others(set())
@@ -1880,7 +1888,16 @@ def _native_restart_body(f, seek, speed, ip, op, idx, gen, po, path, uri):
     # chargement après un clip allé au bout ; l'élément ≥ bobi-media 0.22 l'efface aussitôt).
     _nat["eos_deck"] = name
     _nat["eos_wait"] = name
-    po.set_property("active-deck", name)
+    if cue:
+        # Ordre VOULU : cue armé pendant la pause (sans effet tant que rien n'est montré), puis la
+        # bascule, puis la levée de pause → la 1re image neuve est celle de la nouvelle tête, et
+        # l'élément se fige dessus. Le fil de synchronisation est prévenu : ne pas ré-armer.
+        po.set_property("cue", True)
+        po.set_property("active-deck", name)
+        po.set_property("paused", False)
+        _nat["cue_sent"] = gen
+    else:
+        po.set_property("active-deck", name)
     _nat["active"] = name
     _native_drop_others({{name}})
     engine["gen"] = gen
@@ -2026,7 +2043,11 @@ def _native_sync():
             # Mode synchrone : pause, cue, noir et vitesse viennent des commandes DATÉES.
             sent.pop("paused", None); sent.pop("_cue", None); sent.pop("hold-black", None)
         elif cue:
-            if not sent.get("_cue"):
+            if not sent.get("_cue") and _nat.pop("cue_sent", None) == engine["gen"]:
+                # Déjà armé à la bascule (_native_restart_body) : le ré-armer montrerait une
+                # image de plus.
+                sent["paused"] = False; sent["_cue"] = True
+            elif not sent.get("_cue"):
                 po.set_property("paused", False); sent["paused"] = False
                 po.set_property("cue", True); sent["_cue"] = True
             elif not po.get_property("cue"):
@@ -2543,7 +2564,7 @@ def _drop(item, f):
 # bande, commit progressif ; l'entrée (l'antenne) est publiée d'un bloc par l'élément natif.
 OSD_SHM = HOSTNAME + "_osd"
 OSD_ELEMENTS = ("border", "state", "title", "elapsed", "remaining", "tc", "progress",
-                "pl_pos", "next", "pl_remaining", "levels")
+                "pl_pos", "next", "pl_remaining", "levels", "loop")
 # x, y : coin haut-gauche en fraction de l'image ; s : hauteur (fraction de la hauteur) ; w : largeur
 # (barre de progression). Positions par défaut : informations de clip en bas, playlist en haut.
 OSD_DEFAULT = {{
@@ -2560,6 +2581,10 @@ OSD_DEFAULT = {{
         "tc":           {{"on": False, "x": 0.38, "y": 0.85, "s": 0.05}},
         "remaining":    {{"on": True,  "x": 0.72, "y": 0.84, "s": 0.065}},
         "progress":     {{"on": True,  "x": 0.02, "y": 0.94, "s": 0.025, "w": 0.96}},
+        # Témoin de boucle (0.41.18) : coin haut-droit, AFFICHÉ SEULEMENT quand la boucle est en
+        # vigueur pour le clip à l'antenne — quel que soit l'état (pause, cue), là où l'élément
+        # « état » ne dit BOUCLE qu'en lecture.
+        "loop":         {{"on": True,  "x": 0.91, "y": 0.03, "s": 0.035}},
     }}}}
 # Libellés INCRUSTÉS (dans l'image, pas dans l'interface) : le conteneur n'a pas le catalogue i18n
 # du cœur — la console pose `lang` d'après la langue de l'exploitant.
@@ -2856,6 +2881,8 @@ def _osd_specs(o, info, OW, OH):
         out["border"] = ((stk, th), _border)
     if on("state"):
         text("state", L[stk], col)
+    if on("loop") and info.get("file") and info.get("looping"):
+        text("loop", L["loop"], _OSD_COL["loop"])
     if on("title") and info.get("file"):
         text("title", info.get("title") or os.path.basename(info["file"]), (255, 255, 255))
     if on("elapsed") and info.get("file"):

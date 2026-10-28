@@ -1,7 +1,12 @@
 {
-  "version": "0.41.17",
+  "version": "0.41.18",
   "date": "2026-10-28",
   "changes": {
+    "Charger pendant une lecture : plus aucune image jouée (0.41.18)": [
+      "Charger un fichier pendant qu'un autre est en lecture le faisait jouer un court instant avant de se figer : la nouvelle tête prenait l'antenne en lecture, et l'ordre de se figer n'arrivait qu'au tour suivant du fil de synchronisation.",
+      "La lecture en cours est désormais FIGÉE dès la demande ; le nouveau fichier est préparé pendant ce temps, puis l'antenne passe sur sa première image, déjà figée. Vaut pour tous les chargements sans lecture (Charger, cue, scrub en pause, pas à pas).",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "« Charger » charge sans lire ; Boucle à bascule (0.41.17)": [
       "L'action « Charger un fichier » (macros, shotbox, touches de pupitre, workspace) charge le média calé sur sa première image, en pause : elle le mettait à l'antenne. Le geste d'avant s'appelle maintenant « Charger un fichier et le lire ».",
       "Boucle : la paire On / Off du workspace s'allume selon l'état réel de la boucle (nouvel état « Boucle du clip »), comme Lecture / Pause. Nouvelle action « Boucle (bascule) » : un seul geste, pour une touche de pupitre — un appui l'active si elle est éteinte, la désactive si elle est allumée ; l'action « Boucle » ne savait que l'activer depuis une touche.",
