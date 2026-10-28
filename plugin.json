@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.41.16",
+  "version": "0.41.17",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -254,6 +254,26 @@
       "id": "file",
       "label": "Charger un fichier",
       "endpoint": "/file",
+      "body": {
+        "cue": true
+      },
+      "params": [
+        {
+          "key": "file",
+          "label": "Fichier",
+          "type": "text",
+          "options_endpoint": "/files",
+          "options_path": "files",
+          "option_value": "path",
+          "option_label": "label",
+          "option_thumb": "/thumb?file={value}"
+        }
+      ]
+    },
+    {
+      "id": "file_play",
+      "label": "Charger un fichier et le lire",
+      "endpoint": "/file",
       "params": [
         {
           "key": "file",
@@ -351,6 +371,19 @@
           "default": true
         }
       ]
+    },
+    {
+      "id": "loop_toggle",
+      "label": "Boucle (activer / désactiver)",
+      "endpoint": "/loop",
+      "body": {
+        "toggle": true
+      },
+      "params": [],
+      "feedback": {
+        "state": "loop",
+        "value": true
+      }
     },
     {
       "id": "speed",
@@ -577,6 +610,13 @@
     }
   ],
   "state": [
+    {
+      "id": "loop",
+      "label": "Boucle du clip",
+      "endpoint": "/state",
+      "path": "loop",
+      "type": "bool"
+    },
     {
       "id": "paused",
       "label": "En pause",

@@ -1,7 +1,13 @@
 {
-  "version": "0.41.16",
+  "version": "0.41.17",
   "date": "2026-10-28",
   "changes": {
+    "« Charger » charge sans lire ; Boucle à bascule (0.41.17)": [
+      "L'action « Charger un fichier » (macros, shotbox, touches de pupitre, workspace) charge le média calé sur sa première image, en pause : elle le mettait à l'antenne. Le geste d'avant s'appelle maintenant « Charger un fichier et le lire ».",
+      "Nouvelle action « Boucle (activer / désactiver) » : un seul geste qui bascule la boucle du clip, allumée quand la boucle est active (état « Boucle du clip »). L'action « Boucle » ne savait que l'activer depuis une touche.",
+      "Changer la boucle ne relance plus la lecture : elle repartait de son point de départ à chaque appui.",
+      "Redéploiement du conteneur nécessaire pour la boucle ; les actions de chargement suivent dès le redémarrage de l'orchestrateur."
+    ],
     "Fenêtre « Sorties » : OSD et sortie key (0.41.16)": [
       "La ligne « Sortie OSD » de la colonne du player devient « Sorties » : elle dit l'état de l'OSD et de la sortie key, et sa fenêtre porte les deux réglages.",
       "La sortie key (0.41.15) n'était réglable depuis AUCUNE interface : son champ est propre au player, et le ⚙ générique n'affiche que les réglages système (constaté sur la Z8 le 28/10). Son interrupteur redéploie le player après confirmation, en ne changeant que ce réglage ; l'état dit si le clip à l'antenne a une transparence.",

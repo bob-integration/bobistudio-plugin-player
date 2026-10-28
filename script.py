@@ -3421,9 +3421,14 @@ class ControlHandler(BaseHTTPRequestHandler):
             with state_lock: state["paused"] = True
             self._reply(200, {{"ok": True}})
         elif path == "/loop":
-            with state_lock: state["loop"] = bool(body.get("loop", True))
-            restart()
-            self._reply(200, {{"ok": True}})
+            # {{toggle: true}} bascule (une touche de pupitre n'a qu'un geste) ; sinon {{loop: bool}}.
+            # PAS de restart() : la boucle n'est lue qu'en fin de clip (_handle_eof) et la tête
+            # suivante se re-prépare d'elle-même (_predict_sig). Relancer ramenait la lecture à son
+            # point de départ à chaque appui (constaté par l'utilisateur, 28/10).
+            with state_lock:
+                state["loop"] = (not state["loop"]) if body.get("toggle") else bool(body.get("loop", True))
+                on = state["loop"]
+            self._reply(200, {{"ok": True, "loop": on}})
         elif path == "/seek":
             # Scrub : préserve l'état de transport. En pause, on affiche l'image à la
             # nouvelle position (mécanisme cue : 1 image écrite puis re-pause) sans
