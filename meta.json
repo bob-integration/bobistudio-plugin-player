@@ -1,7 +1,11 @@
 {
-  "version": "0.41.19",
+  "version": "0.41.20",
   "date": "2026-10-28",
   "changes": {
+    "Temps restant à 0 sur la dernière image (0.41.20)": [
+      "Le temps restant affichait encore une image (« 00:00:00:01 ») sur la dernière image d'un clip, et l'OSD « -00:00:01 » en mode secondes : la position est le DÉBUT de l'image à l'antenne, et durée − position comptait l'image en cours. Le restant compte désormais les images qui viennent APRÈS : 0 sur la dernière, 00:00:09:49 sur la première d'un clip de 10 s en 50 i/s (rapporté par l'utilisateur le 28/10).",
+      "Console du player, panneau compact du workspace et OSD. L'interface suit dès le rechargement de la page ; l'OSD demande un redéploiement du conteneur."
+    ],
     "OSD : témoin de boucle (0.41.19)": [
       "Nouvel élément d'OSD « Témoin de boucle » : un petit « BOUCLE » / « LOOP » dans le coin haut-droit, affiché seulement quand la boucle est en vigueur pour le clip à l'antenne (boucle du clip, d'un élément de playlist ou de plage), y compris en pause et en cue. Activé par défaut, réglable comme les autres éléments (case, position, taille) et par la macro « OSD : afficher / masquer un élément ».",
       "Le rendu est dans le script depuis 0.41.18 (redéploiement nécessaire) ; 0.41.19 ajoute la case de l'élément dans la fenêtre Sorties et l'option de la macro."

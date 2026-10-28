@@ -2856,7 +2856,9 @@ def _osd_specs(o, info, OW, OH):
     pos, dur = float(info.get("position") or 0.0), float(info.get("duration") or 0.0)
     ip = info.get("in_point") or 0.0
     end = info.get("out_point") or dur
-    rem = max(0.0, end - pos) if end else 0.0
+    # Restant = images APRÈS celle à l'antenne (la position est le début de l'image montrée) : 0 sur
+    # la dernière image — « -00:00:01 » y restait affiché en mode secondes (arrondi supérieur).
+    rem = max(0.0, end - pos - float(FPS_DEN) / FPS_NUM) if end else 0.0
     out = {{}}
 
     def on(k):

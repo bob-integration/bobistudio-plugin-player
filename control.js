@@ -108,7 +108,7 @@ window.MXLPlugins["player"] = {
       setText(posEl, tc(pos));
       setText(durEl, _tcDur>0 ? tc(_tcDur) : '--:--:--:--');
       if(_tcDur>0){
-        const rem=Math.max(0,_tcDur-pos);
+        const rem=PlayerTC.remaining(_tcDur, pos, outFps);
         setText(remEl, tc(rem));
         remEl.classList.toggle('tail-amber', rem<=10 && rem>3 && _tcPlaying);
         remEl.classList.toggle('tail-red',   rem<=3 && _tcPlaying);
@@ -1335,7 +1335,7 @@ window.MXLPlugins["player"].widgets = {
         setText($('.plb-tc-pos'), tc(pos));
         setText($('.plb-tc-dur'), tcDur > 0 ? tc(tcDur) : '--:--:--:--');
         const rem = $('.plb-tc-rem');
-        if(tcDur > 0){ const r = Math.max(0, tcDur - pos); setText(rem, tc(r));
+        if(tcDur > 0){ const r = PlayerTC.remaining(tcDur, pos, outFps); setText(rem, tc(r));
           rem.classList.toggle('tail-amber', r <= 10 && r > 3 && tcPlay); rem.classList.toggle('tail-red', r <= 3 && tcPlay); }
         else setText(rem, '--:--:--:--');
         if(!dragging && tcDur > 0) setProgress(Math.min(100, pos / tcDur * 100));
@@ -1404,5 +1404,12 @@ var PlayerTC = {
     return dur > 0 ? Math.min(Math.max(0, p), dur) : Math.max(0, p);
   },
   stateKey(s){ return s.eof ? 'eof' : s.playing ? 'play' : s.paused ? 'pause' : 'stop'; },
+  // Temps RESTANT = les images qui viennent APRÈS celle à l'antenne : la position est le DÉBUT de
+  // l'image montrée, donc fin − position compte encore l'image en cours (« 00:00:00:01 » affiché sur
+  // la dernière image, rapporté par l'utilisateur le 28/10). Tombe à 0 sur la dernière image.
+  remaining(dur, pos, fps){
+    fps = Math.max(1, fps || 25);
+    return Math.max(0, (dur || 0) - (pos || 0) - 1 / fps);
+  },
 };
 /* player-tc-core:end */
