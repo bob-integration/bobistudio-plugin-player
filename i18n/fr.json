@@ -169,6 +169,7 @@
   "plugin.player.osd_el_border": "Cadre d'état",
   "plugin.player.osd_el_elapsed": "Temps écoulé",
   "plugin.player.osd_el_levels": "Niveaux audio",
+  "plugin.player.osd_el_loop": "Témoin de boucle",
   "plugin.player.osd_el_next": "Clip suivant",
   "plugin.player.osd_el_pl_pos": "Position playlist",
   "plugin.player.osd_el_pl_remaining": "Reste de la playlist",

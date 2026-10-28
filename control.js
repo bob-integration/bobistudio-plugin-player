@@ -947,7 +947,8 @@ window.MXLPlugins["player"] = {
     const OSD_ELS=[['border','osd_el_border','Cadre d\'état'],['state','osd_el_state','État'],['title','osd_el_title','Nom du clip'],
       ['elapsed','osd_el_elapsed','Temps écoulé'],['remaining','osd_el_remaining','Temps restant'],['tc','osd_el_tc','TC du clip'],
       ['progress','osd_el_progress','Barre de progression'],['pl_pos','osd_el_pl_pos','Position playlist'],
-      ['next','osd_el_next','Clip suivant'],['pl_remaining','osd_el_pl_remaining','Reste de la playlist'],['levels','osd_el_levels','Niveaux audio']];
+      ['next','osd_el_next','Clip suivant'],['pl_remaining','osd_el_pl_remaining','Reste de la playlist'],['levels','osd_el_levels','Niveaux audio'],
+      ['loop','osd_el_loop','Témoin de boucle']];
     const osdLang = () => String(document.documentElement.lang || 'fr').slice(0,2) === 'en' ? 'en' : 'fr';
     let _osdT=null, _osdBusy=0;
     function osdPost(body, now){

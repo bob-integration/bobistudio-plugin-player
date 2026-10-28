@@ -169,6 +169,7 @@
   "plugin.player.osd_el_border": "Status frame",
   "plugin.player.osd_el_elapsed": "Elapsed time",
   "plugin.player.osd_el_levels": "Audio levels",
+  "plugin.player.osd_el_loop": "Loop indicator",
   "plugin.player.osd_el_next": "Next clip",
   "plugin.player.osd_el_pl_pos": "Playlist position",
   "plugin.player.osd_el_pl_remaining": "Playlist remaining",

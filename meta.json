@@ -1,7 +1,11 @@
 {
-  "version": "0.41.18",
+  "version": "0.41.19",
   "date": "2026-10-28",
   "changes": {
+    "OSD : témoin de boucle (0.41.19)": [
+      "Nouvel élément d'OSD « Témoin de boucle » : un petit « BOUCLE » / « LOOP » dans le coin haut-droit, affiché seulement quand la boucle est en vigueur pour le clip à l'antenne (boucle du clip, d'un élément de playlist ou de plage), y compris en pause et en cue. Activé par défaut, réglable comme les autres éléments (case, position, taille) et par la macro « OSD : afficher / masquer un élément ».",
+      "Le rendu est dans le script depuis 0.41.18 (redéploiement nécessaire) ; 0.41.19 ajoute la case de l'élément dans la fenêtre Sorties et l'option de la macro."
+    ],
     "Charger pendant une lecture : plus aucune image jouée (0.41.18)": [
       "Charger un fichier pendant qu'un autre est en lecture le faisait jouer un court instant avant de se figer : la nouvelle tête prenait l'antenne en lecture, et l'ordre de se figer n'arrivait qu'au tour suivant du fil de synchronisation.",
       "La lecture en cours est désormais FIGÉE dès la demande ; le nouveau fichier est préparé pendant ce temps, puis l'antenne passe sur sa première image, déjà figée. Vaut pour tous les chargements sans lecture (Charger, cue, scrub en pause, pas à pas).",
