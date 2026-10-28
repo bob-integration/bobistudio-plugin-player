@@ -4,7 +4,7 @@
   "changes": {
     "« Charger » charge sans lire ; Boucle à bascule (0.41.17)": [
       "L'action « Charger un fichier » (macros, shotbox, touches de pupitre, workspace) charge le média calé sur sa première image, en pause : elle le mettait à l'antenne. Le geste d'avant s'appelle maintenant « Charger un fichier et le lire ».",
-      "L'action « Boucle » est désormais une BASCULE : un appui l'active si elle est éteinte, la désactive si elle est allumée, et elle s'allume quand la boucle est active (état « Boucle du clip »). Elle ne savait que l'activer depuis une touche. L'ancien geste, qui impose un état, s'appelle « Régler la boucle ».",
+      "Boucle : la paire On / Off du workspace s'allume selon l'état réel de la boucle (nouvel état « Boucle du clip »), comme Lecture / Pause. Nouvelle action « Boucle (bascule) » : un seul geste, pour une touche de pupitre — un appui l'active si elle est éteinte, la désactive si elle est allumée ; l'action « Boucle » ne savait que l'activer depuis une touche.",
       "Changer la boucle ne relance plus la lecture : elle repartait de son point de départ à chaque appui.",
       "Redéploiement du conteneur nécessaire pour la boucle ; les actions de chargement suivent dès le redémarrage de l'orchestrateur."
     ],
