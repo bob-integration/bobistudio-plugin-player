@@ -361,7 +361,7 @@
     },
     {
       "id": "loop",
-      "label": "Boucle",
+      "label": "Régler la boucle",
       "endpoint": "/loop",
       "params": [
         {
@@ -374,7 +374,7 @@
     },
     {
       "id": "loop_toggle",
-      "label": "Boucle (activer / désactiver)",
+      "label": "Boucle",
       "endpoint": "/loop",
       "body": {
         "toggle": true
