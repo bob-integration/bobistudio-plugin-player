@@ -94,11 +94,13 @@
       {
         "essence": "video",
         "shm": "{hostname}_osd",
+        "tally_follows": "{hostname}",
         "label": "OSD"
       },
       {
         "essence": "video",
         "shm": "{hostname}_key",
+        "tally_follows": "{hostname}",
         "label": "Key",
         "repeat": "key_output"
       }
