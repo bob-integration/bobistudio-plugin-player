@@ -966,7 +966,6 @@ window.MXLPlugins["player"] = {
     }
     function renderOsd(){
       const o=S.osd; if(!o) return;
-      const panel=$('.plb-osd-panel'); panel.dataset.on = o.enabled ? '1' : '0';
       setText($('.plb-osd-state'), o.enabled ? T('plugin.player.osd_state_on','active') : T('plugin.player.osd_state_off','désactivée'));
       const set=(sel, prop, v)=>{ const n=$(sel); if(n && document.activeElement!==n && Date.now()-_osdBusy>1000 && n[prop]!==v) n[prop]=v; };
       set('.plb-osd-on','checked',!!o.enabled); set('.plb-osd-res','value',o.res||'full');
@@ -983,6 +982,36 @@ window.MXLPlugins["player"] = {
             .replace('{fps}', st.fps!=null?st.fps:'…').replace('{ms}', st.render_ms!=null?st.render_ms:'…').replace('{r}', st.redraws_s!=null?st.redraws_s:'…')
         : T('plugin.player.osd_off_note','Désactivée : aucun rendu, aucun flux.'));
     }
+    // ── SORTIE KEY : lue au LANCEMENT du script (config `key_output`) — la changer = redéployer,
+    // par la route de déploiement (elle fusionne les paramètres : seule cette clé change).
+    let _keyBusy=0;
+    function renderKey(){
+      const on=!!S.key_output, live=!!S.key_flow;
+      const n=$('.plb-key-on'); if(n && Date.now()-_keyBusy>15000 && n.checked!==on) n.checked=on;
+      setText($('.plb-key-state'), !on ? T('plugin.player.key_state_off','désactivée')
+        : !live ? T('plugin.player.key_state_unavail','demandée, indisponible (image média trop ancienne)')
+        : (S.key_alpha ? T('plugin.player.key_state_alpha','active · {f} · le clip a une transparence')
+                       : T('plugin.player.key_state_opaque','active · {f} · clip sans transparence (key blanc)')).replace('{f}', S.key_flow));
+      const osdOn=!!(S.osd||{}).enabled;
+      setText($('.plb-out-state'), T('plugin.player.outputs_state','OSD {o} · key {k}')
+        .replace('{o}', osdOn ? T('plugin.player.osd_state_on','active') : T('plugin.player.osd_state_off','désactivée'))
+        .replace('{k}', on ? T('plugin.player.osd_state_on','active') : T('plugin.player.osd_state_off','désactivée')));
+      $('.plb-osd-panel').dataset.on = (osdOn || on) ? '1' : '0';
+    }
+    $('.plb-key-on').onchange=async e=>{
+      const v=e.target.checked;
+      if(!window.confirm(T('plugin.player.key_confirm','Le player va être redéployé pour {a} la sortie key : coupure de quelques secondes. Continuer ?')
+          .replace('{a}', v ? T('plugin.player.key_enable','activer') : T('plugin.player.key_disable','désactiver')))){
+        e.target.checked=!v; return; }
+      _keyBusy=Date.now();
+      try{
+        const r=await fetch(`/api/containers/${vmid}/deploy`,{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({type:'player', params:{key_output:v}})});
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok || d.ok===false){ e.target.checked=!v; _keyBusy=0; toast(d.error || d.reason || ('HTTP '+r.status),'error'); return; }
+        toast(T('plugin.player.key_redeploying','Redéploiement en cours…'),'info');
+      }catch(err){ e.target.checked=!v; _keyBusy=0; toast(String(err.message||err),'error'); }
+    };
     $('.plb-osd-on').onchange=e=>osdPost({enabled:e.target.checked, lang:osdLang()}, true);
     $('.plb-osd-res').onchange=e=>osdPost({res:e.target.value}, true);
     $('.plb-osd-frames').onchange=e=>osdPost({frames:e.target.checked});
@@ -1113,7 +1142,7 @@ window.MXLPlugins["player"] = {
       // playlist
       $('.plb-pl-auto').checked=!!s.pl_auto; $('.plb-pl-loop').checked=!!s.pl_loop;
       if(plSel<0 && s.pl_index>=0) plSel=s.pl_index;
-      renderPlaylistIfChanged(); autoFetch(); renderQueued(); renderOsd();
+      renderPlaylistIfChanged(); autoFetch(); renderQueued(); renderOsd(); renderKey();
 
       // audio
       if(s.audio){

@@ -350,5 +350,18 @@
   "plugin.player.w_rangeloop_tip": "Boucler la plage In→Out",
   "type.player.wire.produces.6": "Key",
   "type.player.cfg.key_output.label": "Sortie key (transparence du clip)",
-  "type.player.cfg.key_output.help": "Ajoute une sortie vidéo <nom>_key : la couche alpha du clip (QuickTime Animation, ProRes 4444 avec alpha…), blanc = opaque, noir = transparent, écrite au même créneau que l'image — à câbler sur l'entrée key d'un keyer linéaire. Un clip sans transparence donne un key blanc, le noir un key noir. Désactivé par défaut (aucun flux de plus). Demande l'image média 0.28.2 ou plus récente. Redéploiement nécessaire."
+  "type.player.cfg.key_output.help": "Ajoute une sortie vidéo <nom>_key : la couche alpha du clip (QuickTime Animation, ProRes 4444 avec alpha…), blanc = opaque, noir = transparent, écrite au même créneau que l'image — à câbler sur l'entrée key d'un keyer linéaire. Un clip sans transparence donne un key blanc, le noir un key noir. Désactivé par défaut (aucun flux de plus). Demande l'image média 0.28.2 ou plus récente. Redéploiement nécessaire.",
+  "plugin.player.outputs_title": "Sorties",
+  "plugin.player.outputs_state": "OSD {o} · key {k}",
+  "plugin.player.key_title": "Sortie key",
+  "plugin.player.key_on_tip": "Flux vidéo supplémentaire : la transparence du clip (blanc = opaque), au même créneau que l'image",
+  "plugin.player.key_note": "Pour un clip avec transparence (QuickTime Animation, ProRes 4444 avec alpha) : à câbler sur l'entrée key d'un keyer linéaire. Un clip sans transparence donne un key blanc. Changer ce réglage redéploie le player (coupure de quelques secondes).",
+  "plugin.player.key_state_off": "désactivée",
+  "plugin.player.key_state_unavail": "demandée, indisponible (image média trop ancienne)",
+  "plugin.player.key_state_alpha": "active · {f} · le clip a une transparence",
+  "plugin.player.key_state_opaque": "active · {f} · clip sans transparence (key blanc)",
+  "plugin.player.key_confirm": "Le player va être redéployé pour {a} la sortie key : coupure de quelques secondes. Continuer ?",
+  "plugin.player.key_enable": "activer",
+  "plugin.player.key_disable": "désactiver",
+  "plugin.player.key_redeploying": "Redéploiement en cours…"
 }

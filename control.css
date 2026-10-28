@@ -431,10 +431,13 @@
 .plb-mv-next { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:0.85em; margin:6px 0;
     padding:4px 8px; border-radius:6px; background:var(--accent-soft); }
 .plb-mv-next .btn { font-size:0.85em; padding:2px 8px; min-height:0; margin-left:auto; }
-/* ── Sortie OSD ── */
-/* Sortie OSD : une ligne d'état dans la colonne, les réglages dans une fenêtre (réglage rare). */
-.plb-osd-state { margin-left:auto; font-size:0.8em; color:var(--text-muted); }
-.plb-osd-panel[data-on="1"] .plb-osd-state { color:var(--status-running-fg); }
+/* ── Sorties (OSD, key) ── */
+/* Une ligne d'état dans la colonne, les réglages dans une fenêtre (réglages rares). */
+.plb-out-state { margin-left:auto; font-size:0.8em; color:var(--text-muted); }
+.plb-osd-panel[data-on="1"] .plb-out-state { color:var(--status-running-fg); }
+.plb-osd-state, .plb-key-state { font-size:0.8em; color:var(--text-muted); margin-right:auto; }
+.plb-out-sub { margin-top:12px; padding-top:10px; border-top:1px solid var(--border); font-weight:600; }
+.plb-key-note { font-size:0.85em; color:var(--text-muted); }
 .plb-osd-open { font-size:0.9em; padding:3px 9px; min-height:0; }
 .plb-osd-dlg { margin:auto; background:var(--bg-elev); color:var(--text); border:1px solid var(--border);
     border-radius:var(--radius, 8px); padding:14px; width:min(92vw, 640px); }

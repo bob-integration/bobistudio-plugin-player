@@ -350,5 +350,18 @@
   "plugin.player.w_rangeloop_tip": "Loop the In→Out range",
   "type.player.wire.produces.6": "Key",
   "type.player.cfg.key_output.label": "Key output (clip transparency)",
-  "type.player.cfg.key_output.help": "Adds a <name>_key video output: the clip's alpha layer (QuickTime Animation, ProRes 4444 with alpha…), white = opaque, black = transparent, written in the same slot as the picture — wire it to the key input of a linear keyer. A clip without transparency gives a white key, black gives a black key. Off by default (no extra flow). Requires media image 0.28.2 or later. Redeploy required."
+  "type.player.cfg.key_output.help": "Adds a <name>_key video output: the clip's alpha layer (QuickTime Animation, ProRes 4444 with alpha…), white = opaque, black = transparent, written in the same slot as the picture — wire it to the key input of a linear keyer. A clip without transparency gives a white key, black gives a black key. Off by default (no extra flow). Requires media image 0.28.2 or later. Redeploy required.",
+  "plugin.player.outputs_title": "Outputs",
+  "plugin.player.outputs_state": "OSD {o} · key {k}",
+  "plugin.player.key_title": "Key output",
+  "plugin.player.key_on_tip": "Extra video flow: the clip's transparency (white = opaque), in the same slot as the picture",
+  "plugin.player.key_note": "For a clip with transparency (QuickTime Animation, ProRes 4444 with alpha): wire it to the key input of a linear keyer. A clip without transparency gives a white key. Changing this setting redeploys the player (a few seconds' cut).",
+  "plugin.player.key_state_off": "off",
+  "plugin.player.key_state_unavail": "requested, unavailable (media image too old)",
+  "plugin.player.key_state_alpha": "on · {f} · the clip has transparency",
+  "plugin.player.key_state_opaque": "on · {f} · clip without transparency (white key)",
+  "plugin.player.key_confirm": "The player will be redeployed to {a} the key output: a few seconds' cut. Continue?",
+  "plugin.player.key_enable": "enable",
+  "plugin.player.key_disable": "disable",
+  "plugin.player.key_redeploying": "Redeploying…"
 }

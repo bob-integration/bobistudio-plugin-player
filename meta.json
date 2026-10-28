@@ -1,7 +1,12 @@
 {
-  "version": "0.41.15",
+  "version": "0.41.16",
   "date": "2026-10-28",
   "changes": {
+    "Fenêtre « Sorties » : OSD et sortie key (0.41.16)": [
+      "La ligne « Sortie OSD » de la colonne du player devient « Sorties » : elle dit l'état de l'OSD et de la sortie key, et sa fenêtre porte les deux réglages.",
+      "La sortie key (0.41.15) n'était réglable depuis AUCUNE interface : son champ est propre au player, et le ⚙ générique n'affiche que les réglages système (constaté sur la Z8 le 28/10). Son interrupteur redéploie le player après confirmation, en ne changeant que ce réglage ; l'état dit si le clip à l'antenne a une transparence.",
+      "Interface seule : aucun redéploiement nécessaire pour l'obtenir."
+    ],
     "Sortie key : la transparence du clip en fill + key (0.41.15)": [
       "★ Nouvelle option « Sortie key » (décochée par défaut) : un clip avec transparence (QuickTime Animation ARGB, ProRes 4444 avec alpha) sort son image sur la sortie habituelle et sa couche alpha sur une sortie vidéo <player>_key (Y = alpha pleine échelle, chroma neutre — le contrat du key des images fixes, celui que lit le keyer linéaire du mélangeur).",
       "Le key est écrit par l'élément natif AU MÊME CRÉNEAU que son fill : la paire est appariée par construction. Clip sans transparence → key blanc ; noir → key noir. État `key_output`, `key_flow`, `key_alpha` dans /state.",

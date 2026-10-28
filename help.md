@@ -166,7 +166,7 @@ La sortie vidéo peut être publiée **bande par bande** au lieu d'attendre l'im
 
 Un flux vidéo **supplémentaire** (`<player>_osd`, dernier port de sortie) : la vidéo du player avec les informations **incrustées à l'image près** — nom du clip (ou titre de la fiche), temps écoulé, temps **restant** (orange ≤ 30 s, rouge ≤ 10 s, seuils réglables), TC du clip s'il en porte un, barre de progression avec points In/Out, position dans la playlist (« 3 / 12 »), clip suivant, reste de la playlist, état (lecture, pause, cue, boucle, fin), niveaux des sorties audio routées, cadre d'état coloré.
 
-- **Désactivée par défaut**. Dans la colonne du player, la ligne **Sortie OSD** indique l'état (« active » / « désactivée ») ; **Réglages…** ouvre une fenêtre où l'on l'active à chaud, choisit la définition, les éléments et les préréglages. Désactivée = **aucun** rendu et **aucun** flux (le flux est retiré, pas laissé figé).
+- **Désactivée par défaut**. Dans la colonne du player, la ligne **Sorties** indique l'état de l'OSD et de la sortie key ; **Réglages…** ouvre la fenêtre **Sorties**, où l'on active l'OSD à chaud, choisit la définition, les éléments et les préréglages. Désactivée = **aucun** rendu et **aucun** flux (le flux est retiré, pas laissé figé).
 - Chaque élément s'affiche ou se masque, se place (X, Y en % de l'image) et se dimensionne (taille en % de la hauteur).
 - Définition : pleine, 1280×720 ou moitié. La moitié exacte est une simple copie à pas 2 ; le descripteur de port annonce la définition pleine (cf. Bugs connus).
 - **Images** : compteurs à l'image près (redessinés à chaque image) ; sinon à la seconde.
@@ -178,7 +178,7 @@ Un flux vidéo **supplémentaire** (`<player>_osd`, dernier port de sortie) : la
 
 Un clip **avec transparence** — QuickTime Animation (ARGB), ProRes 4444 avec alpha — peut sortir en **fill + key** depuis ce seul player : l'image sur la sortie habituelle, sa **couche alpha** sur une sortie vidéo **`<player>_key`** (blanc = opaque, noir = transparent). Câblez le fill et le key sur les entrées d'un **keyer linéaire** du mélangeur.
 
-- **Désactivée par défaut** : cochez **Sortie key** dans les réglages du player, puis redéployez. Désactivée = **aucun** flux de plus (un ancien flux key est retiré).
+- **Désactivée par défaut** : dans la colonne du player, **Sorties → Réglages…**, interrupteur **Sortie key**. Le player est alors redéployé (coupure de quelques secondes, après confirmation). Désactivée = **aucun** flux de plus (un ancien flux key est retiré).
 - Le key est écrit **au même créneau** que son image : fill et key restent ensemble à l'image près, sans groupe de lecture synchrone. Les **paires fill / key** de la lecture synchrone restent là pour qui livre deux fichiers (un fill et un key séparés).
 - Un clip **sans** transparence donne un key **blanc** (tout opaque) ; le **noir** (fin en noir, cellule vide) un key **noir**. L'état du player (`key_alpha`, lisible en condition de macro) dit si l'image à l'antenne porte une couche alpha.
 - Le fill est **non prémultiplié** (comme les images fixes) : c'est ce qu'attend le keyer linéaire.

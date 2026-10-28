@@ -200,18 +200,30 @@
         </dialog>
       </div>
 
-      <!-- Sortie OSD : désactivée par défaut (aucun rendu, aucun flux) -->
-      <!-- Réglage qu'on ne touche presque jamais : une ligne d'état, le détail dans une fenêtre. -->
+      <!-- Sorties supplémentaires (OSD, key) : désactivées par défaut (aucun flux). -->
+      <!-- Réglages qu'on ne touche presque jamais : une ligne d'état, le détail dans une fenêtre. -->
       <div class="plb-panel plb-osd-panel" data-on="0">
-        <div class="plb-panel-head"><span data-i18n="plugin.player.osd_title">Sortie OSD</span>
-          <span class="plb-osd-state"></span>
+        <div class="plb-panel-head"><span data-i18n="plugin.player.outputs_title">Sorties</span>
+          <span class="plb-out-state"></span>
           <button type="button" class="btn plb-osd-open" data-i18n="plugin.player.osd_open">Réglages…</button></div>
         <dialog class="plb-osd-dlg">
-        <div class="plb-rt-head"><span data-i18n="plugin.player.osd_title">Sortie OSD</span>
+        <div class="plb-rt-head"><span data-i18n="plugin.player.outputs_title">Sorties</span>
+          <span class="plb-rt-acts">
+            <button type="button" class="btn plb-osd-close" data-i18n="plugin.player.route_close">Fermer</button>
+          </span></div>
+        <!-- Sortie KEY : la couche alpha du clip sur <player>_key. Lue au lancement : la changer redéploie. -->
+        <div class="plb-rt-head plb-out-sub"><span data-i18n="plugin.player.key_title">Sortie key</span>
+          <span class="plb-key-state"></span>
+          <span class="plb-rt-acts">
+            <label class="switch" data-i18n-title="plugin.player.key_on_tip" title="Flux vidéo supplémentaire : la transparence du clip (blanc = opaque), au même créneau que l'image">
+              <input type="checkbox" class="plb-key-on"><span class="slider"></span></label>
+          </span></div>
+        <div class="plb-osd-row plb-key-note" data-i18n="plugin.player.key_note">Pour un clip avec transparence (QuickTime Animation, ProRes 4444 avec alpha) : à câbler sur l'entrée key d'un keyer linéaire. Un clip sans transparence donne un key blanc. Changer ce réglage redéploie le player (coupure de quelques secondes).</div>
+        <div class="plb-rt-head plb-out-sub"><span data-i18n="plugin.player.osd_title">Sortie OSD</span>
+          <span class="plb-osd-state"></span>
           <span class="plb-rt-acts">
             <label class="switch" data-i18n-title="plugin.player.osd_on_tip" title="Flux vidéo supplémentaire : la sortie du player avec les informations incrustées">
               <input type="checkbox" class="plb-osd-on"><span class="slider"></span></label>
-            <button type="button" class="btn plb-osd-close" data-i18n="plugin.player.route_close">Fermer</button>
           </span></div>
         <div class="plb-osd-body">
           <div class="plb-osd-row">
