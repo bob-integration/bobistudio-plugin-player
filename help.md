@@ -173,3 +173,16 @@ Un flux vidéo **supplémentaire** (`<player>_osd`, dernier port de sortie) : la
 - **Préréglages** : une mise en page s'enregistre, se rappelle sur ce player, s'applique à plusieurs players d'un coup (« À d'autres players… »), et par macro.
 - Macros : `osd_enable`, `osd_element`, `osd_res`, `osd_recall` ; seuils d'alerte dans l'arbre de paramètres ; état `osd_enabled`.
 - **Mesure** : la fenêtre affiche le flux, la définition, les images/s, le temps de composition par image et les **éléments mis à jour par seconde** — les textes et barres refaits parce que leur contenu a changé (chaque compteur affiché à l'image près en refait un par image). Chaque image de sortie est composée une seule fois : ce chiffre mesure le travail utile, pas la cadence du flux.
+
+## Sortie key (transparence du clip)
+
+Un clip **avec transparence** — QuickTime Animation (ARGB), ProRes 4444 avec alpha — peut sortir en **fill + key** depuis ce seul player : l'image sur la sortie habituelle, sa **couche alpha** sur une sortie vidéo **`<player>_key`** (blanc = opaque, noir = transparent). Câblez le fill et le key sur les entrées d'un **keyer linéaire** du mélangeur.
+
+- **Désactivée par défaut** : cochez **Sortie key** dans les réglages du player, puis redéployez. Désactivée = **aucun** flux de plus (un ancien flux key est retiré).
+- Le key est écrit **au même créneau** que son image : fill et key restent ensemble à l'image près, sans groupe de lecture synchrone. Les **paires fill / key** de la lecture synchrone restent là pour qui livre deux fichiers (un fill et un key séparés).
+- Un clip **sans** transparence donne un key **blanc** (tout opaque) ; le **noir** (fin en noir, cellule vide) un key **noir**. L'état du player (`key_alpha`, lisible en condition de macro) dit si l'image à l'antenne porte une couche alpha.
+- Le fill est **non prémultiplié** (comme les images fixes) : c'est ce qu'attend le keyer linéaire.
+- **Décodage** : un ProRes 4444 1080p50 se décode à peine plus vite que la cadence sur 4 cœurs (mesuré le 2026-10-28 : ~30 images/s décodées et converties) — prévoyez davantage de cœurs pour ce player. Le QuickTime Animation tient ~64 images/s.
+- Transcoder vers un ProRes 4444 **garde** désormais l'alpha de la source (transcodeur ≥ 0.13.2).
+- Demande l'image média **0.28.2** ou plus récente.
+

@@ -1,7 +1,13 @@
 {
-  "version": "0.41.13",
-  "date": "2026-10-22",
+  "version": "0.41.15",
+  "date": "2026-10-28",
   "changes": {
+    "Sortie key : la transparence du clip en fill + key (0.41.15)": [
+      "★ Nouvelle option « Sortie key » (décochée par défaut) : un clip avec transparence (QuickTime Animation ARGB, ProRes 4444 avec alpha) sort son image sur la sortie habituelle et sa couche alpha sur une sortie vidéo <player>_key (Y = alpha pleine échelle, chroma neutre — le contrat du key des images fixes, celui que lit le keyer linéaire du mélangeur).",
+      "Le key est écrit par l'élément natif AU MÊME CRÉNEAU que son fill : la paire est appariée par construction. Clip sans transparence → key blanc ; noir → key noir. État `key_output`, `key_flow`, `key_alpha` dans /state.",
+      "Mesuré au banc le 2026-10-28 (dl360-1) : key égal à l'alpha de la source au pixel près en 8 bits (±1 en 10 bits), même index que le fill en progressif comme en entrelacé.",
+      "Demande l'image média 0.28.2 (bobiplayout 0.3.4). Avec une image plus ancienne, l'option est refusée au démarrage (erreur au journal, aucun flux). Redéploiement nécessaire."
+    ],
     "Témoin du bus : ce que le player écrit vraiment (0.41.13)": [
       "`fps` sur :8080 est désormais le débit vidéo CONSTATÉ sur le bus MXL (head du flux lu comme un consommateur, une fois par seconde), et `frame_index` le head vidéo ; `bus_audio_sps` donne les échantillons audio écrits par seconde. Le compteur de l'élément reste publié en `element_fps`.",
       "Un player qui n'écrit plus annonce 0 i/s au lieu de 50 : la supervision le voit, sans attendre qu'un consommateur en bout de chaîne s'en aperçoive (22/10). Si le bus n'est pas lisible, `fps` retombe sur le compteur de l'élément."

@@ -347,5 +347,8 @@
   "plugin.player.w_clear_tip": "Clear the In and Out points",
   "plugin.player.w_next_tip": "Next frame (→)",
   "plugin.player.w_end_tip": "End (End)",
-  "plugin.player.w_rangeloop_tip": "Loop the In→Out range"
+  "plugin.player.w_rangeloop_tip": "Loop the In→Out range",
+  "type.player.wire.produces.6": "Key",
+  "type.player.cfg.key_output.label": "Key output (clip transparency)",
+  "type.player.cfg.key_output.help": "Adds a <name>_key video output: the clip's alpha layer (QuickTime Animation, ProRes 4444 with alpha…), white = opaque, black = transparent, written in the same slot as the picture — wire it to the key input of a linear keyer. A clip without transparency gives a white key, black gives a black key. Off by default (no extra flow). Requires media image 0.28.2 or later. Redeploy required."
 }

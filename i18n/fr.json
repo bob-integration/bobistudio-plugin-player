@@ -347,5 +347,8 @@
   "plugin.player.w_clear_tip": "Effacer les points In et Out",
   "plugin.player.w_next_tip": "Image suivante (→)",
   "plugin.player.w_end_tip": "Fin (End)",
-  "plugin.player.w_rangeloop_tip": "Boucler la plage In→Out"
+  "plugin.player.w_rangeloop_tip": "Boucler la plage In→Out",
+  "type.player.wire.produces.6": "Key",
+  "type.player.cfg.key_output.label": "Sortie key (transparence du clip)",
+  "type.player.cfg.key_output.help": "Ajoute une sortie vidéo <nom>_key : la couche alpha du clip (QuickTime Animation, ProRes 4444 avec alpha…), blanc = opaque, noir = transparent, écrite au même créneau que l'image — à câbler sur l'entrée key d'un keyer linéaire. Un clip sans transparence donne un key blanc, le noir un key noir. Désactivé par défaut (aucun flux de plus). Demande l'image média 0.28.2 ou plus récente. Redéploiement nécessaire."
 }

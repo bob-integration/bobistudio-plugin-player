@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.41.14",
+  "version": "0.41.15",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -95,6 +95,12 @@
         "essence": "video",
         "shm": "{hostname}_osd",
         "label": "OSD"
+      },
+      {
+        "essence": "video",
+        "shm": "{hostname}_key",
+        "label": "Key",
+        "repeat": "key_output"
       }
     ],
     "consumes": [],
@@ -649,6 +655,14 @@
       "label": "Routage audio au démarrage",
       "help": "Pour chacun des 8 canaux de sortie, le n° du canal SOURCE (1 = 1re piste ; les canaux des pistes sont numérotés à la suite), séparés par des virgules ; 0 = silence. Ex. « 9,10,11,12,13,14,15,16 » pour sortir les pistes 9 à 16 d'un MXF à 16 pistes. Défaut 1,2,3,4,5,6,7,8. Se règle aussi à chaud depuis l'interface du lecteur et par macro.",
       "default": "1,2,3,4,5,6,7,8",
+      "scope": "user"
+    },
+    {
+      "key": "key_output",
+      "type": "checkbox",
+      "label": "Sortie key (transparence du clip)",
+      "help": "Ajoute une sortie vidéo <nom>_key : la couche alpha du clip (QuickTime Animation, ProRes 4444 avec alpha…), blanc = opaque, noir = transparent, écrite au même créneau que l'image — à câbler sur l'entrée key d'un keyer linéaire. Un clip sans transparence donne un key blanc, le noir un key noir. Désactivé par défaut (aucun flux de plus). Demande l'image média 0.28.2 ou plus récente. Redéploiement nécessaire.",
+      "default": false,
       "scope": "user"
     },
     {

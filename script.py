@@ -217,6 +217,18 @@ AUDIO_SHM = HOSTNAME + "_audio"
 # WebRTC écoute ce flux (port `monitor: true` du manifeste).
 MONITOR_SHM = HOSTNAME + "_monitor"
 
+# ─── SORTIE KEY (0.41.15) : la couche ALPHA du clip, en flux vidéo à part ──────────────────────
+# Un clip avec transparence (QuickTime Animation ARGB, ProRes 4444 avec alpha…) donne son fill sur
+# <hostname> et son key sur <hostname>_key : Y = alpha pleine échelle, chroma neutre — le contrat du
+# flux `_key` du plugin stills, celui que lit le keyer linéaire du mixer. L'élément écrit le key AU
+# MÊME CRÉNEAU que son fill (bobiplayout ≥ 0.3.4, image média ≥ 0.28.2) : la paire est appariée
+# par construction, sans groupe de lecture synchrone. Clip sans alpha → key OPAQUE ; noir → key
+# TRANSPARENT. Désactivé par défaut (config `key_output`, redéploiement) : désactivé = aucun flux,
+# et un flux laissé par un déploiement précédent est RETIRÉ du domaine au démarrage.
+_ko = CONFIG.get("key_output", False)
+KEY_OUT = _ko if isinstance(_ko, bool) else str(_ko).strip().lower() in ("1", "true", "yes", "on")
+KEY_SHM = HOSTNAME + "_key"
+
 # ─── ANC : deux flux 2110-40 (RFC 8331), écrits par l'élément au même index que la trame ────
 ANC0_SHM  = HOSTNAME + "_anc_1"     # TC clip (embarqué du clip, sinon free-run 0)
 ANC1_SHM  = HOSTNAME + "_anc_2"     # TC Antenne (playlist : ascendant / décompte)
@@ -1333,11 +1345,37 @@ _nat = {{"pipe": None, "po": None, "decks": {{}}, "active": "", "armed": None, "
 # réduction (mesuré le 2026-10-11). Les autres sources sont converties vers le 8 bits, cité en
 # premier. Sans l'élément qui sait réduire (image plus ancienne), on garde le seul format de sortie.
 def _vfmt_list():
-    if _BPS != 1 or not _PLAYOUT_NARROWS:
-        return _GST_VFMT
-    deep = {{"420": ("I420_10LE", "I420_12LE"), "422": ("I422_10LE", "I422_12LE"),
-             "444": ("Y444_10LE", "Y444_12LE")}}.get(CHROMA)
-    return "{{ %s }}" % ", ".join((_GST_VFMT,) + deep) if deep else _GST_VFMT
+    """Formats acceptés en sortie de tête. Sortie KEY : les mêmes formats AVEC alpha (A420/A422/A444,
+    8 et 10/12 bits) sont ajoutés APRÈS : videoconvert garde un format sans alpha pour un clip qui
+    n'en a pas (aucun plan de plus à convertir), et choisit le format avec alpha pour un clip qui en
+    a un (perdre l'alpha le pénalise) — mesuré au banc le 2026-10-28 dans cet ordre."""
+    fmts = [_GST_VFMT]
+    if _BPS == 1 and _PLAYOUT_NARROWS:
+        fmts += {{"420": ["I420_10LE", "I420_12LE"], "422": ["I422_10LE", "I422_12LE"],
+                  "444": ["Y444_10LE", "Y444_12LE"]}}.get(CHROMA, [])
+    if _key_on():
+        a8 = {{"420": "A420", "422": "A422", "444": "A444"}}.get(CHROMA)
+        if a8:
+            deep = [a8 + "_10LE", a8 + "_12LE"]
+            if _BPS == 2:              # flux 10/12 bits : la profondeur du flux seulement (aucune réduction)
+                fmts += [a8 + ("_12LE" if BIT_DEPTH >= 12 else "_10LE")]
+            else:
+                fmts += [a8] + (deep if _PLAYOUT_NARROWS else [])
+    return fmts[0] if len(fmts) == 1 else "{{ %s }}" % ", ".join(fmts)
+
+
+def _key_on():
+    """Sortie key demandée ET possible : l'élément sait l'écrire (propriété `key-flow-def`)."""
+    return KEY_OUT and _KEY_CAPABLE
+
+
+def _key_capable():
+    try:
+        f = Gst.ElementFactory.find("bobiplayout")
+        el = f.create(None) if f else None
+        return bool(el) and el.find_property("key-flow-def") is not None
+    except Exception:
+        return False
 
 
 def _playout_narrows():
@@ -1351,6 +1389,10 @@ def _playout_narrows():
 
 
 _PLAYOUT_NARROWS = _playout_narrows()
+_KEY_CAPABLE = _key_capable()
+if KEY_OUT and not _KEY_CAPABLE:
+    log("ERREUR : sortie key demandée, mais l'élément bobiplayout de l'image ne sait pas l'écrire — "
+        "il faut l'image média ≥ 0.28.2 (bobiplayout ≥ 0.3.4). Aucun flux %s." % KEY_SHM, "error")
 _NAT_VCAPS = ("video/x-raw,format=%s,width=%d,height=%d,framerate=%d/%d,pixel-aspect-ratio=1/1,"
               "colorimetry=%s" % (_vfmt_list(), WIDTH, HEIGHT, FPS_NUM, FPS_DEN, _GST_COLORIMETRY))
 
@@ -1416,6 +1458,20 @@ def _native_queue_frames():
     return int(max(3, min(max(4, FPS_NUM // max(1, FPS_DEN) // 2), _NAT_QUEUE_BYTES // frame)))
 
 
+def _key_flow_remove():
+    """Sortie key désactivée = flux NON présent : celui d'un déploiement précédent (key activé) est
+    retiré, sinon l'aval lirait un key figé. Le répertoire du flux seulement, jamais de ramasse-miettes
+    global (il détruit les flux d'autres processus)."""
+    import shutil
+    try:
+        shutil.rmtree(os.path.join(bobimxl.DEFAULT_DOMAIN, bobimxl.flow_id(KEY_SHM) + ".mxl-flow"))
+        log("sortie key désactivée : flux %s retiré du domaine" % KEY_SHM, "info")
+    except FileNotFoundError:
+        pass
+    except Exception as e:                                            # noqa: BLE001
+        log("sortie key : flux %s non retiré (%s)" % (KEY_SHM, e), "warning")
+
+
 def _native_start():
     """Pipeline permanent + élément + fil de synchronisation. Une fois, au démarrage."""
     pipe = Gst.Pipeline.new("playout")
@@ -1429,6 +1485,12 @@ def _native_start():
     _nat["monitor"] = po.find_property("monitor-route") is not None
     if _nat["monitor"]:
         po.set_property("monitor-flow-def", bobimxl.build_audio_flow_def(MONITOR_SHM, 2, A_SAMPLE_RATE))
+    if _key_on():
+        # Même géométrie que le fill (l'élément le vérifie et refuse sinon).
+        po.set_property("key-flow-def", bobimxl.build_flow_def(
+            KEY_SHM, WIDTH, HEIGHT, CHROMA, BIT_DEPTH, FPS_NUM, FPS_DEN, interlace=SCAN, **_SLICE_KW))
+    else:
+        _key_flow_remove()
     po.set_property("anc1-flow-def", bobimxl.build_data_flow_def(ANC0_SHM, FPS_NUM, FPS_DEN))
     po.set_property("anc2-flow-def", bobimxl.build_data_flow_def(ANC1_SHM, FPS_NUM, FPS_DEN))
     opts = bobimxl._flow_options()
@@ -3248,6 +3310,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "osd": _osd["cfg"], "osd_enabled": bool((_osd["cfg"] or {{}}).get("enabled")),
                 "osd_flow": OSD_SHM if (_osd["cfg"] or {{}}).get("enabled") else None,
                 "osd_stats": dict(_osd["stats"]),
+                # Sortie key : demandée, active (élément capable), flux, et si l'image à l'antenne
+                # porte une couche alpha (faux = key opaque : le clip n'a pas de transparence).
+                "key_output": KEY_OUT, "key_flow": KEY_SHM if _key_on() else None,
+                "key_alpha": bool(_nat["po"].get_property("key-alpha")) if (_key_on() and _nat.get("po")) else False,
                 "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
                 # Lecture en différé d'un fichier en cours d'enregistrement : `duration` croît,
                 # `behind_live_s` = retard sur ce qui est déjà écrit (conditions de macro).
