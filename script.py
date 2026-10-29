@@ -3447,8 +3447,12 @@ class ControlHandler(BaseHTTPRequestHandler):
             with state_lock: state["paused"] = False
             self._reply(200, {{"ok": True}})
         elif path == "/pause":
-            with state_lock: state["paused"] = True
-            self._reply(200, {{"ok": True}})
+            # {{toggle: true}} = BASCULE Lecture / Pause (une touche de pupitre n'a qu'un geste ;
+            # recette du 29/10, même modèle que « Boucle (bascule) ») ; sans toggle : pause.
+            with state_lock:
+                state["paused"] = (not state["paused"]) if body.get("toggle") else True
+                paused = state["paused"]
+            self._reply(200, {{"ok": True, "paused": paused}})
         elif path == "/loop":
             # {{toggle: true}} bascule (une touche de pupitre n'a qu'un geste) ; sinon {{loop: bool}}.
             # PAS de restart() : la boucle n'est lue qu'en fin de clip (_handle_eof) et la tête

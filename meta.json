@@ -1,7 +1,11 @@
 {
-  "version": "0.41.21",
+  "version": "0.41.22",
   "date": "2026-10-29",
   "changes": {
+    "Lecture/Pause (bascule) (0.41.22)": [
+      "Nouvelle action « Lecture/Pause » (demande de la recette, 29/10) : un seul geste met en pause un player qui lit, relance un player en pause — pour une touche de pupitre. Elle suit l'état réel : touche allumée pendant la lecture dans le workspace, « Lecture/Pause ON » (en lecture) / « OFF » (en pause) dans le nom d'une touche MACRO de l'ATEM. Les actions Lecture et Pause restent.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Playlist : actions « charger l'élément N » et « charger et lire l'élément N » (0.41.21)": [
       "Deux actions explicites pour les macros, la shotbox et les touches de pupitre : « Playlist : charger l'élément N » (calé sur la première image, en pause) et « Playlist : charger et lire l'élément N ». « Playlist : aller au clip » reste, inchangée : aucune macro ni touche existante ne bouge.",
       "Le choix de ces actions est une POSITION dans la playlist chargée, pas un clip : les éditeurs l'affichent « Élément 3 (actuellement : Météo) », et la liste reste utilisable quand la playlist est vide ou plus courte (positions 1 à 20 au moins). Une touche de pupitre ATEM affectée à une position porte le titre du clip qui s'y trouve, et un repère « > » quand cet élément est chargé.",

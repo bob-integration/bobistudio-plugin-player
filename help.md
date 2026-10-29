@@ -82,6 +82,10 @@ Un player peut aussi être un **canal** d'une **lecture synchrone** (page **Méd
 reboucle indéfiniment entre In et Out — utile pour caler un plan en attente. Sans marque Out (ou hors
 playlist), la boucle simple (`loop`) reboucle le clip entier depuis son point In (ou 0).
 
+## Touches de pupitre : les bascules
+
+Une touche de pupitre n'a qu'un geste. **Lecture/Pause** met en pause un player qui lit et relance un player en pause ; **Boucle (bascule)** active ou désactive la boucle du clip. Chaque touche s'allume selon l'état réel (Lecture/Pause : allumée pendant la lecture) ; sur une touche MACRO de l'ATEM, son nom finit par ON ou OFF. Les actions séparées (Lecture, Pause, Régler la boucle) restent pour les macros et la console.
+
 ## Vitesse et saut image par image
 
 **Vitesse** (0,25× à 4×, réglage `speed`, pilotable à chaud et par macro) : change la cadence de
