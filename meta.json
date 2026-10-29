@@ -1,7 +1,11 @@
 {
-  "version": "0.41.22",
+  "version": "0.41.23",
   "date": "2026-10-29",
   "changes": {
+    "Condition « Fichier courant » : la liste des médias (0.41.23)": [
+      "Dans une condition de macro (SI, ATTENDRE, déclencheur), l'état « Fichier courant » propose la même liste de médias que l'action « Charger un fichier », au lieu d'un champ libre (demande de la recette, 29/10). La valeur reste le chemin du fichier, celle que publie l'état.",
+      "Aucun redéploiement : seul le manifeste change."
+    ],
     "Lecture/Pause (bascule) (0.41.22)": [
       "Nouvelle action « Lecture/Pause » (demande de la recette, 29/10) : un seul geste met en pause un player qui lit, relance un player en pause — pour une touche de pupitre. Elle suit l'état réel : touche allumée pendant la lecture dans le workspace, « Lecture/Pause ON » (en lecture) / « OFF » (en pause) dans le nom d'une touche MACRO de l'ATEM. Les actions Lecture et Pause restent.",
       "Redéploiement du conteneur nécessaire."
