@@ -1,7 +1,12 @@
 {
-  "version": "0.41.20",
-  "date": "2026-10-28",
+  "version": "0.41.21",
+  "date": "2026-10-29",
   "changes": {
+    "Playlist : actions « charger l'élément N » et « charger et lire l'élément N » (0.41.21)": [
+      "Deux actions explicites pour les macros, la shotbox et les touches de pupitre : « Playlist : charger l'élément N » (calé sur la première image, en pause) et « Playlist : charger et lire l'élément N ». « Playlist : aller au clip » reste, inchangée : aucune macro ni touche existante ne bouge.",
+      "Le choix de ces actions est une POSITION dans la playlist chargée, pas un clip : les éditeurs l'affichent « Élément 3 (actuellement : Météo) », et la liste reste utilisable quand la playlist est vide ou plus courte (positions 1 à 20 au moins). Une touche de pupitre ATEM affectée à une position porte le titre du clip qui s'y trouve, et un repère « > » quand cet élément est chargé.",
+      "Nouvel état « Élément de playlist chargé » (macros, conditions, retour d'état). Aucun redéploiement : le script ne change pas."
+    ],
     "Temps restant à 0 sur la dernière image (0.41.20)": [
       "Le temps restant affichait encore une image (« 00:00:00:01 ») sur la dernière image d'un clip, et l'OSD « -00:00:01 » en mode secondes : la position est le DÉBUT de l'image à l'antenne, et durée − position comptait l'image en cours. Le restant compte désormais les images qui viennent APRÈS : 0 sur la dernière, 00:00:09:49 sur la première d'un clip de 10 s en 50 i/s (rapporté par l'utilisateur le 28/10).",
       "Console du player, panneau compact du workspace et OSD. L'interface suit dès le rechargement de la page ; l'OSD demande un redéploiement du conteneur."

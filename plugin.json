@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.41.20",
+  "version": "0.41.21",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -339,13 +339,53 @@
           "label": "Clip",
           "type": "number",
           "default": 0,
-          "options_endpoint": "/pl_entries"
+          "options_endpoint": "/pl_entries",
+          "option_semantics": "position",
+          "option_current_state": "pl_index"
         },
         {
           "key": "play",
           "label": "Lecture immédiate",
           "type": "bool",
           "default": false
+        }
+      ]
+    },
+    {
+      "id": "pl_load",
+      "label": "Playlist : charger l'élément N",
+      "endpoint": "/plgoto",
+      "body": {
+        "play": false
+      },
+      "params": [
+        {
+          "key": "index",
+          "label": "Élément",
+          "type": "number",
+          "default": 0,
+          "options_endpoint": "/pl_entries",
+          "option_semantics": "position",
+          "option_current_state": "pl_index"
+        }
+      ]
+    },
+    {
+      "id": "pl_load_play",
+      "label": "Playlist : charger et lire l'élément N",
+      "endpoint": "/plgoto",
+      "body": {
+        "play": true
+      },
+      "params": [
+        {
+          "key": "index",
+          "label": "Élément",
+          "type": "number",
+          "default": 0,
+          "options_endpoint": "/pl_entries",
+          "option_semantics": "position",
+          "option_current_state": "pl_index"
         }
       ]
     },
@@ -685,6 +725,13 @@
       "endpoint": "/state",
       "path": "osd_enabled",
       "type": "bool"
+    },
+    {
+      "id": "pl_index",
+      "label": "Élément de playlist chargé (0 = premier, -1 = aucun)",
+      "endpoint": "/state",
+      "path": "pl_index",
+      "type": "number"
     },
     {
       "id": "queued",
