@@ -1,7 +1,13 @@
 {
-  "version": "0.41.23",
+  "version": "0.41.24",
   "date": "2026-10-29",
   "changes": {
+    "Flux d'état poussé /events (0.41.24)": [
+      "Le player publie son état sur GET /events (document /state complet à chaque changement, modèle du mixer) : le relais d'état de l'orchestrateur tient un seul abonnement et le partage entre le pupitre EVS Dyvi, les macros, l'ATEM et les navigateurs, au lieu que chacun relise /state. Un geste (POST) est poussé aussitôt, une fin de clip ou une playlist qui avance en 0,25 s au plus.",
+      "Les champs mesurés (position, durée, niveaux, cadences…) ne déclenchent rien et sont déclarés volatils : le relais ne les sert pas, un lecteur qui en a besoin relit /state.",
+      "Le port de contrôle passe en multi-fil (un flux ouvert ne bloque plus les commandes) ; les requêtes ordinaires restent traitées une par une, comme avant.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Condition « Fichier courant » : la liste des médias (0.41.23)": [
       "Dans une condition de macro (SI, ATTENDRE, déclencheur), l'état « Fichier courant » propose la même liste de médias que l'action « Charger un fichier », au lieu d'un champ libre (demande de la recette, 29/10). La valeur reste le chemin du fichier, celle que publie l'état.",
       "Aucun redéploiement : seul le manifeste change."

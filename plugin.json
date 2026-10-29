@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.41.23",
+  "version": "0.41.24",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -113,6 +113,17 @@
     "mode": "redeploy"
   },
   "control": {
+    "streams": [
+      {
+        "path": "/events",
+        "method": "GET",
+        "perm": "read",
+        "content_type": "text/event-stream",
+        "volatile": ["position", "duration", "levels", "fps", "fresh_fps", "slots_missed", "video_max_gap_ms", "behind_live_s", "growing_stalled", "osd_stats"],
+        "motion_keys": [],
+        "motion_volatile": []
+      }
+    ],
     "endpoints": [
       "/play",
       "/pause",

@@ -3259,8 +3259,115 @@ def _osd_apply_cfg(new, persist=True):
     return new
 
 
+def _state_doc():
+    """Document /state (servi par GET /state et poussé par GET /events)."""
+    with state_lock: s = dict(state)
+    with metrics_lock: m = dict(metrics)
+    # playlist enrichie : durée (cache) par clip pour les colonnes TC/Antenne
+    # `avail` : « here » (copie sur ce nœud) | « missing » (à rapatrier, cf. console).
+    pl_out = []
+    for it in s["playlist"]:
+        av = _entry_avail(it)
+        d = _dur_cached(_resolve_path(it.get("file"))) if av == "here" else 0.0
+        pl_out.append(dict(it, duration=round(d, 2), avail=av))
+    q = s.get("queued")
+    return {{
+        "file": s["file"], "asset": s.get("asset"), "title": s.get("title"),
+        "queued": dict(q, avail=_entry_avail(q)) if q else None,
+        "loop": s["loop"], "paused": s["paused"],
+        "playing": m["playing"], "fps": m["fps"], "fresh_fps": m.get("fresh_fps", 0.0),
+        "slots_missed": m.get("slots_missed", 0),
+        "position": m.get("position", 0.0), "duration": m.get("duration", 0.0),
+        "speed": s["speed"], "eof": m.get("eof", False),
+        "in_point": s["in_point"], "out_point": s["out_point"],
+        "range_loop": s["range_loop"],
+        "playlist": pl_out, "pl_index": s["pl_index"],
+        "pl_auto": s["pl_auto"], "pl_loop": s["pl_loop"],
+        "end_action": s["end_action"], "audio": s["audio"],
+        "monitor_output": bool(_nat.get("monitor")),
+        "audio_sources": _audio_sources(),
+        "audio_source_count": len(_audio_sources()),   # condition de macro (« clip à 16 pistes »)
+        "audio_tracks": m.get("audio_tracks", []), "has_video": m.get("has_video", True),
+        "antenna_tc": s["antenna_tc"],
+        "levels": m.get("levels", [0.0]*A_CHANNELS),
+        "source": m.get("source"),
+        "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "rate": [FPS_NUM, FPS_DEN], "scan": SCAN}},
+        "format_warning": m.get("format_warning", ""),
+        # Version LUE du média chargé (« original » ou une clé de version ; None = fichier sans
+        # identité) : la console dit si l'antenne lit l'original ou une copie transcodée.
+        "version": _version_of_path(s.get("file") or ""),
+        # Sortie OSD : réglages, flux (absent = désactivé), coût mesuré (cf. _osd_run).
+        "osd": _osd["cfg"], "osd_enabled": bool((_osd["cfg"] or {{}}).get("enabled")),
+        "osd_flow": OSD_SHM if (_osd["cfg"] or {{}}).get("enabled") else None,
+        "osd_stats": dict(_osd["stats"]),
+        # Sortie key : demandée, active (élément capable), flux, et si l'image à l'antenne
+        # porte une couche alpha (faux = key opaque : le clip n'a pas de transparence).
+        "key_output": KEY_OUT, "key_flow": KEY_SHM if _key_on() else None,
+        "key_alpha": bool(_nat["po"].get_property("key-alpha")) if (_key_on() and _nat.get("po")) else False,
+        "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
+        # Lecture en différé d'un fichier en cours d'enregistrement : `duration` croît,
+        # `behind_live_s` = retard sur ce qui est déjà écrit (conditions de macro).
+        "recording_source": m.get("recording_source", False),
+        "behind_live_s": m.get("behind_live_s"),
+        "growing_stalled": m.get("growing_idle", False),
+        "media_root": MEDIA_ROOT,
+        "log_level": LOG_LEVEL,   # lisible en condition de macro
+        "plugin_version": PLUGIN_VERSION,
+        # Lecture synchrone (app/sync_groups.py) : membre d'un groupe, et depuis quand.
+        "sync": {{"on": _sync["on"], "group": _sync["group"], "left": _sync["left"]}},
+        "mxl_lib": _mxl_lib_state()}}
+
+
+# ─── Flux d'état poussé : GET /events (0.41.24) ──────────────────────────────────────────────
+# Le RELAIS D'ÉTAT de l'orchestrateur (app/state_relay.py) tient UN abonnement par conteneur et le
+# partage entre ses lecteurs (pupitre Dyvi, macros, ATEM, navigateurs) : sans flux, chacun relisait
+# /state. Modèle : le mixer (0.23.28). Chaque bloc `data:` est le document /state COMPLET.
+# Un changement, c'est : toute requête POST traitée (_events_bump), OU un changement vu par la
+# lecture (fin de clip, playlist qui avance, `playing`) relevé sur une SIGNATURE — le document sans
+# ses champs MESURÉS (EVENTS_VOLATILE : position, niveaux, cadences…), qui bougent à chaque image et
+# ne déclenchent rien. Le manifeste les déclare `volatile` : le relais ne les sert jamais, un
+# lecteur qui en a besoin relit /state. Signature relevée toutes les EVENTS_POLL_S (0,25 s : un
+# geste au pupitre est poussé sans attente par le POST ; seule la fin de clip attend ce délai), et
+# calculée UNE fois pour tous les abonnés (_events_snapshot).
+EVENTS_POLL_S = 0.25
+EVENTS_KEEPALIVE_S = 1.0       # le relais tient la source pour perdue après 3 s de silence
+EVENTS_MAX_CLIENTS = 8
+EVENTS_VOLATILE = ("position", "duration", "levels", "fps", "fresh_fps", "slots_missed",
+                   "video_max_gap_ms", "behind_live_s", "growing_stalled", "osd_stats")
+_events_cv = threading.Condition()
+_events_rev = [0]
+_events_clients = [0]
+_events_lock = threading.Lock()
+_events_last = {{"t": 0.0, "sig": None, "raw": None}}
+
+
+def _events_bump():
+    with _events_cv:
+        _events_rev[0] += 1
+        _events_cv.notify_all()
+
+
+def _events_snapshot(force=False):
+    """(signature, octets JSON) du document /state, recalculés au plus une fois par EVENTS_POLL_S
+    pour tous les abonnés ; `force` après un POST (le geste doit partir tout de suite)."""
+    with _events_lock:
+        now = time.monotonic()
+        if force or _events_last["raw"] is None or now - _events_last["t"] >= EVENTS_POLL_S * 0.9:
+            d = _state_doc()
+            _events_last.update(t=now, raw=json.dumps(d).encode(),
+                                sig=json.dumps({{k: v for k, v in d.items() if k not in EVENTS_VOLATILE}},
+                                               sort_keys=True, default=str))
+        return _events_last["sig"], _events_last["raw"]
+
+
+# Le port de contrôle sert le flux en continu : il passe en serveur MULTI-FIL (0.41.24) — un seul
+# fil aurait bloqué toutes les commandes tant qu'un flux est ouvert. Les requêtes ordinaires restent
+# traitées UNE PAR UNE (_ctl_serial), comme avant : aucun gestionnaire n'a été écrit pour tourner en
+# parallèle d'un autre (restart(), playlist, synchro…). Seul /events, qui ne fait que lire, y échappe.
+_ctl_serial = threading.Lock()
+
 # ─── HTTP : :8080 metrics + :8082 control ─────────────────────────────────────
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 
 class MetricsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -3287,6 +3394,55 @@ class ControlHandler(BaseHTTPRequestHandler):
         return parse_qs(urlparse(self.path).query)
 
     def do_GET(self):
+        if self.path.split("?", 1)[0] == "/events":
+            return self._events()
+        with _ctl_serial:
+            self._do_get()
+
+    def do_POST(self):
+        try:
+            with _ctl_serial:
+                self._do_post()
+        finally:
+            _events_bump()
+
+    def _events(self):
+        with _events_cv:
+            busy = _events_clients[0] >= EVENTS_MAX_CLIENTS
+            if not busy:
+                _events_clients[0] += 1
+        if busy:
+            return self._reply(503, {{"error": "too many event streams"}})
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            rev, sig, last_tx = None, None, 0.0
+            while True:
+                with _events_cv:
+                    if _events_rev[0] == rev:
+                        _events_cv.wait(EVENTS_POLL_S)
+                    cur_rev = _events_rev[0]
+                cur_sig, raw = _events_snapshot(force=cur_rev != rev)
+                now = time.monotonic()
+                if cur_rev != rev or cur_sig != sig:
+                    rev, sig = cur_rev, cur_sig
+                    self.wfile.write(b"data: " + raw + b"\n\n")
+                    self.wfile.flush()
+                    last_tx = now
+                elif now - last_tx >= EVENTS_KEEPALIVE_S:
+                    self.wfile.write(b": ka\n\n")
+                    self.wfile.flush()
+                    last_tx = now
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            with _events_cv:
+                _events_clients[0] -= 1
+
+    def _do_get(self):
         t_in = _tai_ns()
         path = self.path.split("?", 1)[0]
         if path == "/sync":
@@ -3300,61 +3456,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                      for i, it in enumerate(pl)]
             return self._reply(200, {{"items": items}})
         if path == "/state":
-            with state_lock: s = dict(state)
-            with metrics_lock: m = dict(metrics)
-            # playlist enrichie : durée (cache) par clip pour les colonnes TC/Antenne
-            # `avail` : « here » (copie sur ce nœud) | « missing » (à rapatrier, cf. console).
-            pl_out = []
-            for it in s["playlist"]:
-                av = _entry_avail(it)
-                d = _dur_cached(_resolve_path(it.get("file"))) if av == "here" else 0.0
-                pl_out.append(dict(it, duration=round(d, 2), avail=av))
-            q = s.get("queued")
-            self._reply(200, {{
-                "file": s["file"], "asset": s.get("asset"), "title": s.get("title"),
-                "queued": dict(q, avail=_entry_avail(q)) if q else None,
-                "loop": s["loop"], "paused": s["paused"],
-                "playing": m["playing"], "fps": m["fps"], "fresh_fps": m.get("fresh_fps", 0.0),
-                "slots_missed": m.get("slots_missed", 0),
-                "position": m.get("position", 0.0), "duration": m.get("duration", 0.0),
-                "speed": s["speed"], "eof": m.get("eof", False),
-                "in_point": s["in_point"], "out_point": s["out_point"],
-                "range_loop": s["range_loop"],
-                "playlist": pl_out, "pl_index": s["pl_index"],
-                "pl_auto": s["pl_auto"], "pl_loop": s["pl_loop"],
-                "end_action": s["end_action"], "audio": s["audio"],
-                "monitor_output": bool(_nat.get("monitor")),
-                "audio_sources": _audio_sources(),
-                "audio_source_count": len(_audio_sources()),   # condition de macro (« clip à 16 pistes »)
-                "audio_tracks": m.get("audio_tracks", []), "has_video": m.get("has_video", True),
-                "antenna_tc": s["antenna_tc"],
-                "levels": m.get("levels", [0.0]*A_CHANNELS),
-                "source": m.get("source"),
-                "output": {{"width": WIDTH, "height": HEIGHT, "fps": FPS, "rate": [FPS_NUM, FPS_DEN], "scan": SCAN}},
-                "format_warning": m.get("format_warning", ""),
-                # Version LUE du média chargé (« original » ou une clé de version ; None = fichier sans
-                # identité) : la console dit si l'antenne lit l'original ou une copie transcodée.
-                "version": _version_of_path(s.get("file") or ""),
-                # Sortie OSD : réglages, flux (absent = désactivé), coût mesuré (cf. _osd_run).
-                "osd": _osd["cfg"], "osd_enabled": bool((_osd["cfg"] or {{}}).get("enabled")),
-                "osd_flow": OSD_SHM if (_osd["cfg"] or {{}}).get("enabled") else None,
-                "osd_stats": dict(_osd["stats"]),
-                # Sortie key : demandée, active (élément capable), flux, et si l'image à l'antenne
-                # porte une couche alpha (faux = key opaque : le clip n'a pas de transparence).
-                "key_output": KEY_OUT, "key_flow": KEY_SHM if _key_on() else None,
-                "key_alpha": bool(_nat["po"].get_property("key-alpha")) if (_key_on() and _nat.get("po")) else False,
-                "video_max_gap_ms": m.get("video_max_gap_ms", 0.0),
-                # Lecture en différé d'un fichier en cours d'enregistrement : `duration` croît,
-                # `behind_live_s` = retard sur ce qui est déjà écrit (conditions de macro).
-                "recording_source": m.get("recording_source", False),
-                "behind_live_s": m.get("behind_live_s"),
-                "growing_stalled": m.get("growing_idle", False),
-                "media_root": MEDIA_ROOT,
-                "log_level": LOG_LEVEL,   # lisible en condition de macro
-                "plugin_version": PLUGIN_VERSION,
-                # Lecture synchrone (app/sync_groups.py) : membre d'un groupe, et depuis quand.
-                "sync": {{"on": _sync["on"], "group": _sync["group"], "left": _sync["left"]}},
-                "mxl_lib": _mxl_lib_state()}})
+            self._reply(200, _state_doc())
         elif path == "/audio_sources":
             # Canaux source du clip courant + routage. `items` = liste d'options d'une action de
             # macro (0 = silence) : le sélecteur montre ce que porte VRAIMENT le fichier chargé.
@@ -3434,7 +3536,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             return self._reply(200, {{"ok": True, "dropped": _sync_drop(set(body.get("keep") or []))}})
         return self._reply(404, {{"error": "not found"}})
 
-    def do_POST(self):
+    def _do_post(self):
         body = self._read()
         path = self.path.split("?", 1)[0]
         if path.startswith("/sync/"):
@@ -3765,7 +3867,7 @@ try: os.makedirs(MEDIA_ROOT, exist_ok=True)
 except Exception: pass
 
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8080), MetricsHandler).serve_forever(), daemon=True).start()
-threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()
+threading.Thread(target=lambda: ThreadingHTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()
 def _supervised(fn):
     """Relance un feeder qui lève : une exception NON rattrapée tuait le thread sans un mot, et la
     sortie se figeait (vidéo) ou se taisait (audio) alors que le conteneur restait « up ». Journal
