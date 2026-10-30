@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.41.24",
+  "version": "0.41.25",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -59,6 +59,7 @@
     }
   },
   "media_volume": true,
+  "_resources_mesure": "MÉMOIRE (relevée le 2026-10-30, dell-1 #1289, 0 clip en liste, sortie key active, 1080p50) : 148-149 Mio pour une limite déclarée de 2048 (7 %). dell-1 #1209 et #1216 (0 clip, sans key) : 98-100 Mio. ⚠ Aucun player n'avait de playlist chargée : la mémoire d'un décodage en cours n'est PAS dans ce relevé. Méthode : `memory.current` du cgroup, tel que l'orchestrateur le relève à chaque tour sur l'agent (:8081/stats → champ `mem_used`), lu en lecture seule par GET /api/containers : 21 relevés à 10 s d'écart entre 13:17 et 13:21. La part shmem (bus MXL mappé, ≈ 1/5 sur decklink_io) n'est PAS disponible par cette voie ; la limite effectivement posée au conteneur (memory.max) non plus — le rapport est donc pris sur le chiffre DÉCLARÉ. ⚠ CONFIGURATION LÉGÈRE : ce relevé dit que CETTE configuration tient, pas que 2048 Mio paie une configuration pleine ; la limite n'a été ni baissée ni montée (chantier de documentation, 2026-10-30). À REMESURER sur une configuration pleine, en lisant memory.stat (anon / shmem / pgscan_direct) du cgroup, avant de toucher au chiffre.",
   "resources": {
     "cores": 3,
     "memory": 2048,
