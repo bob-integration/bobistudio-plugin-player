@@ -203,6 +203,22 @@
 .plb-pl-tag { font-size:0.66em; padding:1px 5px; border-radius:3px; font-weight:700; }
 .plb-pl-tag.pgm { background:var(--status-running-bg); color:var(--status-running-fg); }
 .plb-pl-tag.pvw { background:var(--accent-soft); color:var(--accent); }
+/* Déplacer des lignes (07/11) : poignée au doigt comme à la souris, repère d'insertion. */
+.plb-col-grip { width:1.2em; padding-right:0 !important; }
+.plb-grip { cursor:grab; color:var(--text-muted); touch-action:none; user-select:none; padding:4px 2px; }
+.plb-grip:hover { color:var(--text); }
+.plb-pl-table tbody tr.moving td { opacity:0.45; }
+.plb-pl-table tbody tr.drop-before td { box-shadow:inset 0 2px 0 var(--accent); }
+.plb-pl-table tbody.drop-end tr:last-child td { box-shadow:inset 0 -2px 0 var(--accent); }
+.plb-pl-name { color:var(--text-muted); font-size:0.85em; max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.plb-small-dlg { margin:auto; background:var(--bg-elev); color:var(--text); border:1px solid var(--border);
+  border-radius:8px; padding:0; width:min(28em, calc(100vw - 32px)); }
+.plb-small-dlg::backdrop { background:rgba(0,0,0,0.45); }
+.plb-dlg-f { display:flex; flex-direction:column; gap:10px; padding:0 14px 14px; }
+.plb-dlg-row { display:flex; align-items:center; gap:8px; }
+.plb-dlg-field input { flex:1; }
+.plb-dlg-warn { margin:0; color:var(--status-warning-fg, var(--text)); font-size:0.9em; }
+.plb-dlg-acts { display:flex; justify-content:flex-end; gap:8px; }
 .plb-pl-del { background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:1em; padding:0 4px; }
 .plb-pl-del:hover { color:var(--status-stopped-fg); }
 .plb-pl-empty { color:var(--text-muted); font-size:0.82em; padding:16px; text-align:center; }

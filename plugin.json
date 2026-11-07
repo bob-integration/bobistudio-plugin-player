@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.41.25",
+  "version": "0.41.26",
   "description": "Player broadcast : lit un fichier / URL / playlist et le produit dans le pipeline MXL (vidéo + audio 8 canaux, routés depuis toutes les pistes du fichier). Transport pro — timecode, timeline scrubbable, vitesse variable, marques In/Out, rundown à colonnes configurables (TC In/Out par clip, durée, TC antenne, transition, loop), VU-mètres + mute/solo/gain, aperçu. Voir le détail par version (Nouveautés / Corrections / Bugs connus).",
   "nav": {
     "section": "medias",
@@ -120,7 +120,18 @@
         "method": "GET",
         "perm": "read",
         "content_type": "text/event-stream",
-        "volatile": ["position", "duration", "levels", "fps", "fresh_fps", "slots_missed", "video_max_gap_ms", "behind_live_s", "growing_stalled", "osd_stats"],
+        "volatile": [
+          "position",
+          "duration",
+          "levels",
+          "fps",
+          "fresh_fps",
+          "slots_missed",
+          "video_max_gap_ms",
+          "behind_live_s",
+          "growing_stalled",
+          "osd_stats"
+        ],
         "motion_keys": [],
         "motion_volatile": []
       }
@@ -147,6 +158,8 @@
       "/plprev",
       "/plgoto",
       "/plopts",
+      "/pl_move",
+      "/pl_new",
       "/endaction",
       "/antennatc",
       "/audio",
@@ -429,6 +442,41 @@
       "label": "Playlist : précédent",
       "endpoint": "/plprev",
       "params": []
+    },
+    {
+      "id": "pl_new",
+      "label": "Playlist : nouvelle",
+      "endpoint": "/pl_new",
+      "params": [
+        {
+          "key": "keep_current",
+          "label": "Garder le média en lecture",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "pl_move",
+      "label": "Playlist : déplacer un élément",
+      "endpoint": "/pl_move",
+      "params": [
+        {
+          "key": "index",
+          "label": "Élément",
+          "type": "number",
+          "default": 0,
+          "options_endpoint": "/pl_entries",
+          "option_semantics": "position"
+        },
+        {
+          "key": "position",
+          "label": "Nouvelle position (0 = en tête)",
+          "type": "number",
+          "default": 0,
+          "min": 0
+        }
+      ]
     },
     {
       "id": "loop",
@@ -765,6 +813,20 @@
       "endpoint": "/state",
       "path": "pl_index",
       "type": "number"
+    },
+    {
+      "id": "pl_name",
+      "label": "Nom de la playlist (vide = nouvelle)",
+      "endpoint": "/state",
+      "path": "pl_name",
+      "type": "text"
+    },
+    {
+      "id": "pl_dirty",
+      "label": "Playlist modifiée depuis son enregistrement",
+      "endpoint": "/state",
+      "path": "pl_dirty",
+      "type": "bool"
     },
     {
       "id": "queued",

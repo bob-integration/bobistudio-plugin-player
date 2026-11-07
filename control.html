@@ -107,6 +107,8 @@
               <input type="checkbox" class="plb-pl-loop"><span class="slider"></span></label>
             <span>Loop</span>
           </span>
+          <span class="plb-pl-name plb-pl-only"></span>
+          <button class="plb-newlist btn plb-pl-only" data-i18n-title="plugin.player.pl_new_tip" title="Repartir d'une playlist vide" data-i18n="plugin.player.pl_new">Nouvelle</button>
           <button class="plb-savelist btn plb-pl-only" data-i18n-title="plugin.player.save_pl_tip" title="Enregistrer la playlist dans le stockage" data-i18n="plugin.player.save">Enregistrer</button>
           <span class="plb-lists-wrap plb-pl-only">
             <button class="plb-loadlist-btn btn" data-i18n-title="plugin.player.load_pl_tip" title="Charger une playlist du stockage" data-i18n="plugin.player.load_pl">Charger ▾</button>
@@ -186,6 +188,22 @@
         <div class="plb-panel-head"><span data-i18n="plugin.player.audio_8ch">Audio · 8 canaux</span>
           <button type="button" class="btn plb-route-btn" data-i18n="plugin.player.route_open">Routage…</button></div>
         <div class="plb-meters"></div>
+        <!-- Nouvelle playlist (07/11) : vide le player par défaut ; option : garder le média en lecture. -->
+        <dialog class="plb-new-dlg plb-small-dlg"><form method="dialog" class="plb-dlg-f">
+          <div class="plb-rt-head"><span data-i18n="plugin.player.pl_new_title">Nouvelle playlist</span></div>
+          <p class="plb-dlg-warn plb-new-dirty" hidden data-i18n="plugin.player.pl_new_dirty">La playlist en cours n'est pas enregistrée : ses modifications seront perdues.</p>
+          <label class="plb-dlg-row"><input type="radio" name="mode" value="clear" checked> <span data-i18n="plugin.player.pl_new_clear">Vider le player : la playlist et le média (noir à l'antenne)</span></label>
+          <label class="plb-dlg-row"><input type="radio" name="mode" value="keep"> <span data-i18n="plugin.player.pl_new_keep">Garder le média en lecture (il continue, hors playlist)</span></label>
+          <div class="plb-dlg-acts"><button type="button" class="btn plb-dlg-cancel" data-i18n="plugin.player.cancel">Annuler</button>
+            <button type="submit" class="btn btn-green" data-i18n="plugin.player.pl_new_ok">Nouvelle playlist</button></div>
+        </form></dialog>
+        <dialog class="plb-save-dlg plb-small-dlg"><form method="dialog" class="plb-dlg-f">
+          <div class="plb-rt-head"><span data-i18n="plugin.player.pl_save_title">Enregistrer la playlist</span></div>
+          <label class="plb-dlg-row plb-dlg-field"><span data-i18n="plugin.player.pl_name_lbl">Nom</span> <input class="plb-save-name" required maxlength="80" autocomplete="off"></label>
+          <p class="plb-dlg-warn plb-save-exists" hidden data-i18n="plugin.player.pl_exists">Une autre playlist porte déjà ce nom : elle sera remplacée.</p>
+          <div class="plb-dlg-acts"><button type="button" class="btn plb-dlg-cancel" data-i18n="plugin.player.cancel">Annuler</button>
+            <button type="submit" class="btn btn-green" data-i18n="plugin.player.save">Enregistrer</button></div>
+        </form></dialog>
         <dialog class="plb-route-dlg">
           <div class="plb-rt-head"><span><span data-i18n="plugin.player.route_title">Routage audio</span><span class="plb-rt-title-file"></span></span>
             <span class="plb-rt-acts">

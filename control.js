@@ -68,7 +68,8 @@ window.MXLPlugins["player"] = {
     let S = {};                       // dernier /state
     let outFps = 25;                  // fps de sortie (pour les frames du TC)
     let dragging = false;
-    let plSel = -1;                   // index sélectionné dans la playlist (≠ courant)
+    let plSel = -1;                   // index sélectionné dans la playlist (≠ courant) = la RÉFÉRENCE
+    let plMulti = new Set();          // sélection multiple (Maj OU Ctrl/⌘ : règle commune des éditeurs)
     let audio = { mute:[], solo:[], gain:[] };
     const A_CH = 8;
 
@@ -627,7 +628,7 @@ window.MXLPlugins["player"] = {
     // qu'elle montre a changé (la reconstruire coûtait une mise en page complète à chaque poll).
     let _plSig='';
     function renderPlaylistIfChanged(){
-      const sig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps, S.output, (ml.assets()||[]).length,
+      const sig=JSON.stringify([S.playlist, S.pl_index, plSel, [...plMulti], colsVis(), !!S.pl_auto, outFps, S.output, (ml.assets()||[]).length,
         Object.entries(_fetchSt).map(([k,x])=>[k, x.s, x.err||''])]);
       if(sig!==_plSig) renderPlaylist();
     }
@@ -638,7 +639,7 @@ window.MXLPlugins["player"] = {
       const pl=S.playlist||[]; const cur=S.pl_index; const v=colsVis();
       $('.plb-pl-empty').hidden = !!pl.length; tbl.hidden = !pl.length;
       // en-tête
-      let th='<tr><th>#</th><th>' + T('plugin.player.col_clip','Clip') + '</th>';
+      let th='<tr><th></th><th>#</th><th>' + T('plugin.player.col_clip','Clip') + '</th>';
       PL_COLS.forEach(c=>{ if(v[c.key]) th+=`<th>${c.label}</th>`; });
       th+='<th>' + T('plugin.player.col_state','État') + '</th><th></th></tr>';
       thead.innerHTML=th;
@@ -646,12 +647,12 @@ window.MXLPlugins["player"] = {
       let air=0; tbody.innerHTML='';
       pl.forEach((it,i)=>{
         const tr=document.createElement('tr');
-        if(i===cur) tr.classList.add('current'); if(i===plSel) tr.classList.add('sel');
+        if(i===cur) tr.classList.add('current'); if(plMulti.has(i) || i===plSel) tr.classList.add('sel');
         const isNext = cur>=0 && pl.length>1 && i===((cur+1)%pl.length);
         const e=effDur(it), airin=air, airout=air+e; air=airout;
         if(it.avail==='missing') tr.classList.add('missing');
         const nm = entryName(it);
-        let cells=`<td class="plb-col-idx">${i+1}</td>`+
+        let cells=`<td class="plb-col-grip"><span class="plb-grip" title="${esc(T('plugin.player.grip_tip','Glisser pour déplacer (Alt+↑/↓ au clavier)'))}">⠿</span></td><td class="plb-col-idx">${i+1}</td>`+
           `<td class="plb-col-name"><span class="plb-nm" title="${esc(it.file||it.asset||'')}">${esc(nm)}</span>${homHint(it)}${availTag(it)}${fmtTag(it)}</td>`;
         PL_COLS.forEach(c=>{ if(!v[c.key]) return;
           if(c.key==='in')   cells+=`<td class="plb-col-tc"><span class="plb-tc-cell" data-edit="in">${it.in!=null?tc(it.in).slice(0,8):'—'}</span></td>`;
@@ -666,7 +667,17 @@ window.MXLPlugins["player"] = {
         else if(isNext && S.pl_auto) tag='<span class="plb-pl-tag pvw">NEXT</span>';
         cells+=`<td>${tag}</td><td><button class="plb-pl-del" title="${T('plugin.player.remove_tip','Retirer')}">✕</button></td>`;
         tr.innerHTML=cells;
-        tr.onclick=()=>{ plSel=i; tbody.querySelectorAll('tr').forEach(r=>r.classList.remove('sel')); tr.classList.add('sel'); _plSig=''; };
+        tr.onclick=(ev)=>{
+          if(ev.shiftKey || ev.ctrlKey || ev.metaKey){        // ajoute / retire ; référence = dernier cliqué
+            if(!plMulti.size && plSel>=0) plMulti.add(plSel);
+            if(plMulti.has(i)){ plMulti.delete(i); plSel = plMulti.size ? [...plMulti].pop() : -1; }
+            else { plMulti.add(i); plSel=i; }
+          } else { plMulti=new Set([i]); plSel=i; }
+          renderPlaylist();
+        };
+        const grip=tr.querySelector('.plb-grip');
+        grip.onpointerdown=(ev)=>{ ev.preventDefault(); ev.stopPropagation(); dragRows(ev, i); };
+        grip.onclick=(ev)=>ev.stopPropagation();       // la poignée déplace, elle ne sélectionne pas
         tr.ondblclick=()=>loadClip(i,false);
         // édition In/Out (TC)
         tr.querySelectorAll('.plb-tc-cell').forEach(cell=>{
@@ -677,10 +688,10 @@ window.MXLPlugins["player"] = {
         const pa=tr.querySelector('.plb-col-pause input');
         if(pa) pa.onchange=(ev)=>{ ev.stopPropagation(); const a=plModel(); a[i].pause=pa.checked; savePlaylist(a); };
         const del=tr.querySelector('.plb-pl-del');
-        if(del) del.onclick=(ev)=>{ ev.stopPropagation(); const a=plModel(); a.splice(i,1); if(plSel>=a.length) plSel=-1; savePlaylist(a); };
+        if(del) del.onclick=(ev)=>{ ev.stopPropagation(); const a=plModel(); a.splice(i,1); plMulti=new Set(); if(plSel>=a.length) plSel=-1; savePlaylist(a); };
         tbody.appendChild(tr);
       });
-      _plSig=JSON.stringify([S.playlist, S.pl_index, plSel, colsVis(), !!S.pl_auto, outFps, S.output, (ml.assets()||[]).length,
+      _plSig=JSON.stringify([S.playlist, S.pl_index, plSel, [...plMulti], colsVis(), !!S.pl_auto, outFps, S.output, (ml.assets()||[]).length,
         Object.entries(_fetchSt).map(([k,x])=>[k, x.s, x.err||''])]);
     }
     // Ligne d'un média sans copie sur ce nœud : rapatriement en cours, ou hors ligne (clic = réessayer).
@@ -797,7 +808,67 @@ window.MXLPlugins["player"] = {
 
     $('.plb-prev').onclick = async ()=>{ await api('/plprev',{play:!!S.playing}); setTimeout(refresh,400); };
     $('.plb-next').onclick = async ()=>{ await api('/plnext',{play:!!S.playing}); setTimeout(refresh,400); };
+    // ── Déplacer des lignes (07/11) : /pl_move, qui garde la ligne à l'antenne (/playlist garde le
+    // NUMÉRO : déplacer la ligne courante y pointait sur un autre média). `to` = avant la ligne `to`
+    // de la liste d'origine. La table est réordonnée tout de suite, puis relue.
+    function moveOrder(n, sel, to){
+      const rest=[...Array(n).keys()].filter(k=>!sel.includes(k)), at=to - sel.filter(k=>k<to).length;
+      return [...rest.slice(0,at), ...sel, ...rest.slice(at)];      // nouvel ordre : ancien index par place
+    }
+    async function movePl(sel, to){
+      const pl=S.playlist||[], order=moveOrder(pl.length, sel, to);
+      if(order.every((o,k)=>o===k)) return;
+      const r=await api('/pl_move',{indices:sel, to});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok || !d.ok){ toast(T('plugin.player.pl_move_fail','Déplacement refusé : ')+((d&&d.error)||r.status),'error'); return refresh(); }
+      S.playlist=order.map(o=>pl[o]); S.pl_index=d.pl_index;
+      plMulti=new Set(sel.map(k=>order.indexOf(k))); if(plSel>=0) plSel=order.indexOf(plSel);
+      renderPlaylist(); setTimeout(refresh,200);
+    }
+    function dragRows(ev, i){
+      if(!plMulti.has(i)){ plMulti=new Set([i]); plSel=i; }
+      const sel=[...plMulti].sort((a,b)=>a-b);
+      renderPlaylist();
+      const tbody=$('.plb-pl-table tbody'), rows=[...tbody.children], scroll=$('.plb-pl-scroll');
+      sel.forEach(k=>rows[k] && rows[k].classList.add('moving'));
+      plEditing=true;                      // le /state ne reconstruit pas la table sous le doigt
+      const grip=rows[i] && rows[i].querySelector('.plb-grip'); let to=null;   // redessinée : la poignée NEUVE
+      if(!grip){ plEditing=false; return; }
+      try{ grip.setPointerCapture(ev.pointerId); }catch(_){}
+      const show=t=>{ rows.forEach((r,k)=>r.classList.toggle('drop-before', k===t)); tbody.classList.toggle('drop-end', t===rows.length); };
+      const mv=e=>{
+        let t=rows.length;
+        for(let k=0;k<rows.length;k++){ const b=rows[k].getBoundingClientRect(); if(e.clientY < b.top + b.height/2){ t=k; break; } }
+        const sb=scroll.getBoundingClientRect();
+        if(e.clientY < sb.top+24) scroll.scrollTop-=12; else if(e.clientY > sb.bottom-24) scroll.scrollTop+=12;
+        to=t; show(t);
+      };
+      const end=e=>{
+        grip.removeEventListener('pointermove',mv); grip.removeEventListener('pointerup',end); grip.removeEventListener('pointercancel',end);
+        rows.forEach(r=>r.classList.remove('moving','drop-before')); tbody.classList.remove('drop-end');
+        plEditing=false;
+        if(e.type==='pointerup' && to!=null) movePl(sel, to); else renderPlaylist();
+      };
+      grip.addEventListener('pointermove',mv); grip.addEventListener('pointerup',end); grip.addEventListener('pointercancel',end);
+    }
     $('.plb-take').onclick = ()=> loadClip(plSel, true);   // TAKE : mise à l'antenne (lecture)
+
+    // ── Nouvelle playlist (07/11) : vide le player par défaut ; option : garder le média en lecture.
+    const newDlg=$('.plb-new-dlg'), saveDlg=$('.plb-save-dlg');
+    [newDlg, saveDlg].forEach(d=>{ d.querySelector('.plb-dlg-cancel').onclick=()=>d.close(); });
+    $('.plb-newlist').onclick=()=>{
+      newDlg.querySelector('.plb-new-dirty').hidden = !(S.pl_dirty && (S.playlist||[]).length);
+      newDlg.querySelector('input[value="clear"]').checked=true;
+      newDlg.showModal();
+    };
+    newDlg.querySelector('form').onsubmit=async (e)=>{
+      e.preventDefault();
+      const keep=newDlg.querySelector('input[value="keep"]').checked;
+      newDlg.close();
+      const r=await api('/pl_new',{keep_current:keep});
+      if(!r.ok){ toast(T('plugin.player.pl_new_fail','Nouvelle playlist refusée : ')+r.status,'error'); return; }
+      plSel=-1; plMulti=new Set(); refresh();
+    };
     $('.plb-pl-auto').onchange = async (e)=>{ await api('/plopts',{auto:e.target.checked}); };
     $('.plb-pl-loop').onchange = async (e)=>{ await api('/plopts',{loop:e.target.checked}); };
 
@@ -808,11 +879,23 @@ window.MXLPlugins["player"] = {
 
     // export / import de playlists (dossier MEDIA_ROOT/Playlist côté container)
     const listsBtn=$('.plb-loadlist-btn'), listsPop=$('.plb-lists-pop');
+    // Enregistrer : une vraie fenêtre (plus de window.prompt), nom de la playlist chargée proposé ;
+    // prévient quand le nom est celui d'une AUTRE playlist enregistrée (elle serait remplacée).
+    const saveIn=saveDlg.querySelector('.plb-save-name'), saveEx=saveDlg.querySelector('.plb-save-exists');
+    let _listNames=[];
+    const saveChk=()=>{ const v=saveIn.value.trim(); saveEx.hidden = !v || v===(S.pl_name||'') || !_listNames.includes(v); };
+    saveIn.oninput=saveChk;
     $('.plb-savelist').onclick = async ()=>{
-      const name=(window.prompt(T('plugin.player.pl_name_prompt','Nom de la playlist à enregistrer :'),'')||'').trim();
-      if(!name) return;
-      const r=await (await api('/savelist',{name})).json();
-      if(r&&r.ok) toast(T('plugin.player.pl_saved','Playlist enregistrée : ')+r.name,'info');
+      saveIn.value=S.pl_name||''; saveEx.hidden=true; saveDlg.showModal(); saveIn.select();
+      try{ _listNames=(((await (await api('/lists')).json())||{}).lists||[]).map(l=>l.name); }catch(_){ _listNames=[]; }
+      saveChk();
+    };
+    saveDlg.querySelector('form').onsubmit=async (e)=>{
+      e.preventDefault();
+      const name=saveIn.value.trim(); if(!name) return;
+      saveDlg.close();
+      const r=await (await api('/savelist',{name})).json().catch(()=>null);
+      if(r&&r.ok){ toast(T('plugin.player.pl_saved','Playlist enregistrée : ')+r.name,'info'); refresh(); }
       else toast(T('plugin.player.pl_save_fail','Échec enregistrement : ')+((r&&r.error)||'?'),'error');
     };
     async function openLists(){
@@ -827,7 +910,7 @@ window.MXLPlugins["player"] = {
         row.innerHTML=`<span class="plb-list-name" title="${esc(l.name)}">${esc(l.name)}</span><span class="plb-list-n">${l.items} clip${l.items>1?'s':''}</span>`;
         row.onclick=async ()=>{ listsPop.hidden=true;
           const r=await (await api('/loadlist',{name:l.name})).json();
-          if(r&&r.ok){ plSel=-1; toast(T('plugin.player.pl_loaded','Playlist chargée : ')+l.name+' ('+r.count+' clips)','info'); setTimeout(refresh,300); }
+          if(r&&r.ok){ plSel=-1; plMulti=new Set(); toast(T('plugin.player.pl_loaded','Playlist chargée : ')+l.name+' ('+r.count+' clips)','info'); setTimeout(refresh,300); }
           else toast(T('plugin.player.pl_load_fail','Échec chargement : ')+((r&&r.error)||'?'),'error');
         };
         listsPop.appendChild(row);
@@ -924,6 +1007,13 @@ window.MXLPlugins["player"] = {
       else if(k==='l'||k==='L'){ api('/speed',{speed:2}).then(()=>setTimeout(refresh,300)); }
       else if(k==='i'||k==='I'){ api('/in',{}).then(()=>setTimeout(refresh,300)); }
       else if(k==='o'||k==='O'){ api('/out',{}).then(()=>setTimeout(refresh,300)); }
+      else if(e.altKey && (k==='ArrowUp' || k==='ArrowDown') && plPanelEl.dataset.view==='playlist' && plMulti.size){
+        // Alt+↑/↓ : la sélection monte / descend d'une ligne (en bloc)
+        e.preventDefault();
+        const sel=[...plMulti].sort((a,b)=>a-b), n=(S.playlist||[]).length;
+        if(k==='ArrowUp' && sel[0]>0) movePl(sel, sel[0]-1);
+        else if(k==='ArrowDown' && sel[sel.length-1]<n-1) movePl(sel, sel[sel.length-1]+2);
+      }
       else if(k==='Home'){ api('/seek',{seconds:0}).then(()=>setTimeout(refresh,300)); }
       else if(k==='End'){ api('/seek',{seconds:Math.max(0,(S.duration||0)-0.1)}).then(()=>setTimeout(refresh,300)); }
     }
@@ -1142,7 +1232,10 @@ window.MXLPlugins["player"] = {
 
       // playlist
       $('.plb-pl-auto').checked=!!s.pl_auto; $('.plb-pl-loop').checked=!!s.pl_loop;
-      if(plSel<0 && s.pl_index>=0) plSel=s.pl_index;
+      if(plSel<0 && s.pl_index>=0){ plSel=s.pl_index; plMulti=new Set([plSel]); }
+      { const nm=$('.plb-pl-name'), dirty=!!(s.pl_dirty && (s.playlist||[]).length);
+        nm.textContent=(s.pl_name || T('plugin.player.pl_untitled','Sans nom')) + (dirty ? ' •' : '');
+        nm.title=dirty ? T('plugin.player.pl_dirty_tip','Modifiée depuis son enregistrement') : ''; }
       renderPlaylistIfChanged(); autoFetch(); renderQueued(); renderOsd(); renderKey();
 
       // audio

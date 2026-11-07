@@ -318,6 +318,8 @@ state = {{
     "range_loop": False,      # loop within [in,out]
     "playlist":   [_pl_item(x) for x in (CONFIG.get("playlist") or [])],
     "pl_index":   -1,         # current playlist index, -1 = manual (no playlist)
+    "pl_name":    "",         # playlist enregistrée / chargée en dernier ("" = nouvelle)
+    "_pl_saved":  "[]",       # signature (_pl_sig) de la playlist à son dernier enregistrement / chargement
     "pl_auto":    _as_bool(CONFIG.get("pl_auto"), default=True),  # auto-advance on EOF
     "pl_loop":    _as_bool(CONFIG.get("pl_loop"), default=False), # loop the whole playlist
     "end_action": str(CONFIG.get("end_action") or "freeze"),  # freeze|black|loop|next
@@ -595,6 +597,8 @@ def _save_playlist(name):
         # version 2 : les entrées portent l'identité du média (`asset`) ; `file` n'est qu'un indice.
         with open(os.path.join(PLAYLIST_DIR, fn), "w", encoding="utf-8") as f:
             json.dump({{"name": fn[:-5], "version": 2, "items": items}}, f, ensure_ascii=False, indent=1)
+        with state_lock:
+            state["pl_name"] = fn[:-5]; state["_pl_saved"] = _pl_sig(items)
         return fn[:-5], None
     except Exception as e:
         return None, str(e)
@@ -616,6 +620,7 @@ def _load_playlist(name):
         with state_lock:
             state["playlist"] = items
             state["pl_index"] = -1
+            state["pl_name"] = fn[:-5]; state["_pl_saved"] = _pl_sig(items)
             state["_ant_frames"] = 0; _native_antenna_reset()
         threading.Thread(target=_probe_playlist_durations, daemon=True).start()
         return items, None
@@ -828,6 +833,35 @@ def _pl_export(it):
     return {{"asset": it.get("asset"), "file": it.get("file") or "", "title": it.get("title"),
              "in": it.get("in"), "out": it.get("out"),
              "loop": bool(it.get("loop")), "pause": bool(it.get("pause"))}}
+
+
+def _pl_sig(items):
+    """Ce qu'une playlist DIT (média, points, options), pour savoir si elle a changé depuis son
+    enregistrement. Pas le chemin : l'identité peut le déplacer sans que personne n'y ait touché."""
+    return json.dumps([[it.get("asset") or it.get("file") or "", it.get("in"), it.get("out"),
+                        bool(it.get("loop")), bool(it.get("pause"))] for it in items])
+
+
+def _pl_move(indices, to=None, position=None):
+    """Déplace les entrées `indices` (en bloc, dans leur ordre) : AVANT l'entrée `to` de la liste
+    d'origine (glisser ; len = à la fin), ou de sorte que la première arrive à `position` (macro).
+    L'entrée à l'antenne reste la même — pl_index la SUIT (/playlist, lui, garde le numéro). Le
+    suivant préparé se recalcule de lui-même (signature de _predict_next). Sous state_lock."""
+    pl = state["playlist"]; n = len(pl)
+    sel = sorted(set(i for i in indices if 0 <= i < n))
+    if not sel:
+        return False
+    cur = pl[state["pl_index"]] if 0 <= state["pl_index"] < n else None
+    rest = [it for i, it in enumerate(pl) if i not in sel]
+    if position is not None:
+        at = max(0, min(len(rest), int(position)))
+    else:
+        t = max(0, min(n, int(to)))
+        at = t - sum(1 for i in sel if i < t)
+    state["playlist"] = rest[:at] + [pl[i] for i in sel] + rest[at:]
+    if cur is not None:
+        state["pl_index"] = next(i for i, it in enumerate(state["playlist"]) if it is cur)
+    return True
 
 
 def _asset_watch():
@@ -2020,6 +2054,7 @@ def _native_sync():
         with state_lock:
             paused, cue, speed = state["paused"], state.get("cue"), float(state["speed"])
             ea = state["end_action"]
+            empty = not state["file"]
             au = state["audio"]
             route = ",".join(str(int(x)) for x in au.get("route") or [])
             gains = ",".join("%.3f" % float(x) for x in au.get("gain") or [])
@@ -2038,7 +2073,8 @@ def _native_sync():
         _set("antenna-mode", amode)
         sync_on = _sync["on"]
         if not sync_on:
-            _set("hold-black", bool(ea == "black" and eof))
+            # Player vidé (« Nouvelle playlist ») : noir, pas la dernière image du média retiré.
+            _set("hold-black", bool((ea == "black" and eof) or empty))
         if _nat["restarting"] or sync_on:
             # Mode synchrone : pause, cue, noir et vitesse viennent des commandes DATÉES.
             sent.pop("paused", None); sent.pop("_cue", None); sent.pop("hold-black", None)
@@ -3282,6 +3318,7 @@ def _state_doc():
         "in_point": s["in_point"], "out_point": s["out_point"],
         "range_loop": s["range_loop"],
         "playlist": pl_out, "pl_index": s["pl_index"],
+        "pl_name": s["pl_name"], "pl_dirty": _pl_sig(s["playlist"]) != s["_pl_saved"],
         "pl_auto": s["pl_auto"], "pl_loop": s["pl_loop"],
         "end_action": s["end_action"], "audio": s["audio"],
         "monitor_output": bool(_nat.get("monitor")),
@@ -3713,6 +3750,39 @@ class ControlHandler(BaseHTTPRequestHandler):
                 idx = len(state["playlist"]) - 1
             threading.Thread(target=_probe_playlist_durations, daemon=True).start()
             self._reply(200, {{"ok": True, "pl_index": idx, "file": item["file"], "asset": item["asset"]}})
+        elif path == "/pl_new":
+            # NOUVELLE playlist (décision du 2026-11-07) : vide le PLAYER par défaut — playlist,
+            # suivant ET média, noir à l'antenne. `keep_current` : le média en cours continue,
+            # détaché de la playlist (pl_index -1).
+            keep = bool(body.get("keep_current"))
+            with state_lock:
+                state.update(playlist=[], pl_index=-1, queued=None, pl_name="", _pl_saved=_pl_sig([]),
+                             _ant_frames=0)
+                if not keep:
+                    state.update(file="", asset=None, title=None, in_point=None, out_point=None,
+                                 seek=0.0, paused=False, cue=False)
+            _native_antenna_reset()
+            if not keep:
+                restart()
+            self._reply(200, {{"ok": True, "kept": keep}})
+        elif path == "/pl_move":
+            # DÉPLACER des lignes (glisser, Alt+↑/↓, macro) : {{indices:[…] | index, to}} (avant
+            # l'entrée `to` de la liste d'origine) ou {{…, position}} (rang d'arrivée).
+            try:
+                raw = body.get("indices") if body.get("indices") is not None else [body.get("index")]
+                idx = [int(x) for x in raw]
+                to = None if body.get("to") is None else int(body.get("to"))
+                pos = None if body.get("position") is None else int(body.get("position"))
+                if to is None and pos is None:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return self._reply(400, {{"ok": False, "error": "indices et to (ou position) attendus"}})
+            with state_lock:
+                ok = _pl_move(idx, to, pos)
+                cur = state["pl_index"]
+            if not ok:
+                return self._reply(400, {{"ok": False, "error": "index hors playlist"}})
+            self._reply(200, {{"ok": True, "pl_index": cur}})
         elif path == "/savelist":
             name, err = _save_playlist(body.get("name"))
             if err: self._reply(400, {{"ok": False, "error": err}})

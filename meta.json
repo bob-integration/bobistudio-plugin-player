@@ -1,7 +1,14 @@
 {
-  "version": "0.41.25",
-  "date": "2026-10-30",
+  "version": "0.41.26",
+  "date": "2026-11-07",
   "changes": {
+    "Playlist : nouvelle, déplacer, enregistrer (0.41.26)": [
+      "« Nouvelle » : vide le player par défaut (la playlist, le suivant et le média ; noir à l'antenne), avec l'option de garder le média en lecture, qui continue hors playlist. Une fenêtre prévient quand la playlist en cours n'est pas enregistrée (décisions du 07/11).",
+      "Déplacer des lignes : poignée ⠿ à glisser, au doigt comme à la souris, une ligne ou toute la sélection (Maj ou Ctrl/⌘ + clic) ; Alt+↑/↓ au clavier. La ligne à l'antenne et le suivant restent les mêmes : le player suit la ligne, pas son numéro.",
+      "Enregistrer : une vraie fenêtre, avec le nom de la playlist chargée proposé ; avertit quand le nom est celui d'une autre playlist enregistrée. Le nom de la playlist s'affiche dans l'en-tête, avec « • » quand elle a changé depuis son enregistrement.",
+      "Macros : actions « Playlist : nouvelle » et « Playlist : déplacer un élément » ; états « Nom de la playlist » et « Playlist modifiée depuis son enregistrement ».",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Mesure mémoire datée au manifeste (0.41.25)": [
       "Ressources : la limite mémoire déclarée porte désormais sa MESURE datée (relevé du 2026-10-30, conteneur et configuration nommés) — garde générique tests/verif_resources_mesurees.py. La limite elle-même ne change pas ; rien à redéployer."
     ],
