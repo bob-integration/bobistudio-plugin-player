@@ -242,18 +242,22 @@ window.MXLPlugins["player"] = {
     const homHint = e => { const a=assetOfEntry(e);
       return (a && a.homonyms > 0 && a.name_hint)
         ? ` <span class="ml-hom" title="${esc(T('plugin.player.hom_tip','Plusieurs médias portent ce nom'))}">${esc(a.name_hint)}</span>` : ''; };
+    const isPlA = a => !!(a && a.tech && a.tech.kind==='playlist');
     function entryOf(m){ const a=m.asset||null;
       return {file:m.path||'', asset:a ? a.id : null, title:assetTitle(a)}; }
     function entryFromPath(f){ const a=ml.byPath(f); return {file:f, asset:a ? a.id : null, title:assetTitle(a)}; }
     const ml = window.MediaLibrary.mount($('.plb-lib-host'), {
-      vmid, T, toast, kinds:['video','audio'], view:'table',
+      vmid, T, toast, kinds:['video','audio','playlist'], view:'table',
       // « + Playlist » n'exige pas de copie ici : l'entrée désigne le média, la ligne de playlist
       // dit s'il faut le rapatrier (et la console le rapatrie, cf. autoFetch).
       actions:[{id:'load', label:T('plugin.player.load','Charger'), primary:true},
-               {id:'add', label:T('plugin.player.lib_add','+ Playlist'), needsLocal:false, multi:true}],
-      onAction:(id, m)=>{ if(id==='load') dropOne(entryOf(m)); else addEntries([entryOf(m)]); },
+               {id:'add', label:T('plugin.player.lib_add','+ Playlist'), needsLocal:false, multi:true},
+               // Une PLAYLIST de la base (2026-11-07) : la charger dans le player (double-clic, glisser).
+               {id:'load_pl', label:T('plugin.player.load_pl_act','Charger la playlist'), primary:true, needsLocal:false, kinds:['playlist']}],
+      onAction:(id, m)=>{ if(id==='load_pl') loadBasePl(m.asset.id); else if(id==='load') dropOne(entryOf(m)); else addEntries([entryOf(m)]); },
       current:()=>S.file||'',
-      flag:a=>{ const bv=bestVersion(a);
+      flag:a=>{ if(isPlA(a)) return null;
+        const bv=bestVersion(a);
         if(bv.gaps.length) return {label:'⚠ '+T('plugin.player.fmt_flag','format ≠ sortie'), title:bv.gaps.join(' · ')};
         if(bv.key && bv.key!=='original') return {ok:true, label:'✓ '+verLabel(bv.key), title:T('plugin.player.ver_tip','Copie transcodée de l\'original, au format de la sortie : c\'est elle que le player lit.')};
         return null; },
@@ -280,7 +284,10 @@ window.MXLPlugins["player"] = {
       const dt=e.dataTransfer, f=dt.getData('application/x-bobi-media'), aid=dt.getData('application/x-bobi-asset');
       const list = k => { try{ const l=JSON.parse(dt.getData(k)||'[]'); return Array.isArray(l) ? l : []; }catch(_){ return []; } };
       // Sélection emportée par le composant : identités (`x-bobi-assets`) d'abord, chemins sinon.
-      const ids=list('application/x-bobi-assets'), paths=list('application/x-bobi-media-list');
+      const all0=ml.assets()||[], plOf=id=>isPlA(all0.find(x=>x.id===id));
+      const ids0=list('application/x-bobi-assets');
+      if(ids0.length===1 && plOf(ids0[0])) return loadBasePl(ids0[0]);
+      const ids=ids0.filter(id=>!plOf(id)), paths=list('application/x-bobi-media-list');
       if(ids.length>1 || (!ids.length && paths.length>1)){
         const all=ml.assets()||[];
         addEntries(ids.length>1 ? ids.map(id=>{ const a=all.find(x=>x.id===id)||null; return {file:(a&&a.local_path)||'', asset:id, title:assetTitle(a)}; })
@@ -879,42 +886,83 @@ window.MXLPlugins["player"] = {
 
     // export / import de playlists (dossier MEDIA_ROOT/Playlist côté container)
     const listsBtn=$('.plb-loadlist-btn'), listsPop=$('.plb-lists-pop');
-    // Enregistrer : une vraie fenêtre (plus de window.prompt), nom de la playlist chargée proposé ;
-    // prévient quand le nom est celui d'une AUTRE playlist enregistrée (elle serait remplacée).
+    // ── Playlists de la BASE DES MÉDIAS (2026-11-07) : une playlist est une fiche, rangée dans les
+    // bins, partagée entre les players. Le conteneur n'écrit pas dans la base : l'interface y
+    // enregistre (POST nouvelle / PUT la même) puis dit au player ce qu'il porte (/pl_mark).
+    const jfetch = async (url, method, body)=>{ const r=await fetch(url, {method:method||'GET', headers:{'Content-Type':'application/json'},
+      body: body===undefined ? undefined : JSON.stringify(body)}); const d=await r.json().catch(()=>({})); return {ok:r.ok && d.ok!==false, d, status:r.status}; };
+    async function basePlaylists(){
+      const r=await jfetch('/api/media/search','POST',{vmid, query:{kinds:['playlist']}});
+      return ((r.d||{}).assets||[]).sort((x,y)=>x.name.localeCompare(y.name));
+    }
+    const plExport = it => ({asset:it.asset||null, file:it.file||'', in:it.in ?? null, out:it.out ?? null, loop:!!it.loop, pause:!!it.pause});
+    async function loadBasePl(id){
+      if(S.pl_dirty && (S.playlist||[]).length && window.mxlConfirm
+         && !(await window.mxlConfirm({message:T('plugin.player.pl_replace_confirm','La playlist en cours n\'est pas enregistrée : la remplacer ?')}))) return;
+      const g=await jfetch('/api/media/playlists/'+encodeURIComponent(id));
+      if(!g.ok){ toast(T('plugin.player.pl_load_fail','Échec chargement : ')+(g.d.error||g.status),'error'); return; }
+      const p=g.d, files=(p.items||[]).filter(e=>!e.hidden).map(e=>({asset:e.asset, file:e.file||'', title:e.name||null, in:e.in, out:e.out, loop:e.loop, pause:e.pause}));
+      const r=await api('/playlist',{files});
+      if(!r.ok){ toast(T('plugin.player.pl_load_fail','Échec chargement : ')+r.status,'error'); return; }
+      await api('/pl_mark',{id:p.id, name:p.name});
+      plSel=-1; plMulti=new Set(); _viewUser='playlist'; setView('playlist');
+      const lost=(p.items||[]).filter(e=>e.missing || e.hidden).length;
+      toast(T('plugin.player.pl_loaded','Playlist chargée : ')+p.name+' ('+files.length+')'
+            +(lost ? ' — '+T('plugin.player.pl_lost','{n} élément(s) introuvable(s) ou hors de vos projets').replace('{n}', lost) : ''), lost ? 'warning' : 'info');
+      setTimeout(refresh,200);
+    }
+    // Enregistrer : une vraie fenêtre, le nom de la playlist chargée proposé. Même fiche (pl_id) et
+    // même nom : elle est MISE À JOUR ; un autre nom : une NOUVELLE fiche (on n'écrase jamais
+    // une autre playlist — un homonyme est seulement signalé).
     const saveIn=saveDlg.querySelector('.plb-save-name'), saveEx=saveDlg.querySelector('.plb-save-exists');
-    let _listNames=[];
-    const saveChk=()=>{ const v=saveIn.value.trim(); saveEx.hidden = !v || v===(S.pl_name||'') || !_listNames.includes(v); };
+    let _baseNames=[];
+    const saveChk=()=>{ const v=saveIn.value.trim(); saveEx.hidden = !v || (S.pl_id && v===(S.pl_name||'')) || !_baseNames.includes(v); };
     saveIn.oninput=saveChk;
     $('.plb-savelist').onclick = async ()=>{
       saveIn.value=S.pl_name||''; saveEx.hidden=true; saveDlg.showModal(); saveIn.select();
-      try{ _listNames=(((await (await api('/lists')).json())||{}).lists||[]).map(l=>l.name); }catch(_){ _listNames=[]; }
+      try{ _baseNames=(await basePlaylists()).filter(x=>x.id!==S.pl_id).map(x=>x.name); }catch(_){ _baseNames=[]; }
       saveChk();
     };
     saveDlg.querySelector('form').onsubmit=async (e)=>{
       e.preventDefault();
       const name=saveIn.value.trim(); if(!name) return;
       saveDlg.close();
-      const r=await (await api('/savelist',{name})).json().catch(()=>null);
-      if(r&&r.ok){ toast(T('plugin.player.pl_saved','Playlist enregistrée : ')+r.name,'info'); refresh(); }
-      else toast(T('plugin.player.pl_save_fail','Échec enregistrement : ')+((r&&r.error)||'?'),'error');
+      const items=(S.playlist||[]).map(plExport), same=!!S.pl_id && name===(S.pl_name||'');
+      const r = same ? await jfetch('/api/media/playlists/'+encodeURIComponent(S.pl_id),'PUT',{items, name})
+                     : await jfetch('/api/media/playlists','POST',{name, items, vmid});
+      if(!r.ok){ toast(T('plugin.player.pl_save_fail','Échec enregistrement : ')+((r.d&&r.d.error)||r.status),'error'); return; }
+      await api('/pl_mark',{id:r.d.id, name});
+      toast(T('plugin.player.pl_saved','Playlist enregistrée : ')+name,'info'); refresh(); if(ml.reload) ml.reload();
     };
+    // Charger ▾ : les playlists de la base ; puis, s'il en reste, les ANCIENS fichiers du dossier
+    // Playlist du player — un clic les importe dans la base (rangés dans le projet du player) et
+    // les charge.
+    async function importOld(name){
+      const f=await (await api('/listfile?name='+encodeURIComponent(name))).json().catch(()=>({}));
+      if(!f.ok){ toast(T('plugin.player.pl_load_fail','Échec chargement : ')+(f.error||'?'),'error'); return; }
+      const r=await jfetch('/api/media/playlists/import','POST',{data:f.data, name:f.name, vmid});
+      if(!r.ok){ toast(T('plugin.player.pl_imp_fail','Import refusé : ')+((r.d&&r.d.error)||r.status),'error'); return; }
+      if(ml.reload) ml.reload();
+      await loadBasePl(r.d.id);
+    }
     async function openLists(){
       listsPop.hidden=false; colsPop.hidden=true;
-      listsPop.innerHTML='<div class="plb-list-empty">Chargement…</div>';
-      let data; try{ data=await (await api('/lists')).json(); }catch(e){ data=null; }
-      const lists=(data&&data.lists)||[];
-      if(!lists.length){ listsPop.innerHTML=('<div class="plb-list-empty">' + T('plugin.player.no_playlist','Aucune playlist enregistrée.') + '</div>'); return; }
+      listsPop.innerHTML='<div class="plb-list-empty">'+esc(T('plugin.player.loading','Chargement…'))+'</div>';
+      let base=[], old=[];
+      try{ base=await basePlaylists(); }catch(_){}
+      try{ old=(((await (await api('/lists')).json())||{}).lists||[]); }catch(_){}
       listsPop.innerHTML='';
-      lists.forEach(l=>{
-        const row=document.createElement('div'); row.className='plb-list-row';
-        row.innerHTML=`<span class="plb-list-name" title="${esc(l.name)}">${esc(l.name)}</span><span class="plb-list-n">${l.items} clip${l.items>1?'s':''}</span>`;
-        row.onclick=async ()=>{ listsPop.hidden=true;
-          const r=await (await api('/loadlist',{name:l.name})).json();
-          if(r&&r.ok){ plSel=-1; plMulti=new Set(); toast(T('plugin.player.pl_loaded','Playlist chargée : ')+l.name+' ('+r.count+' clips)','info'); setTimeout(refresh,300); }
-          else toast(T('plugin.player.pl_load_fail','Échec chargement : ')+((r&&r.error)||'?'),'error');
-        };
-        listsPop.appendChild(row);
-      });
+      if(!base.length && !old.length){ listsPop.innerHTML='<div class="plb-list-empty">'+esc(T('plugin.player.no_playlist','Aucune playlist enregistrée.'))+'</div>'; return; }
+      const row=(name, n, run, tip)=>{ const d=document.createElement('div'); d.className='plb-list-row'; if(tip) d.title=tip;
+        d.innerHTML=`<span class="plb-list-name">${esc(name)}</span><span class="plb-list-n">${esc(n)}</span>`;
+        d.onclick=()=>{ listsPop.hidden=true; run(); }; listsPop.appendChild(d); };
+      base.forEach(x=>row(x.name, T('plugin.player.pl_n','{n} élément(s)').replace('{n}', (x.tech||{}).items||0), ()=>loadBasePl(x.id)));
+      if(old.length){
+        const h=document.createElement('div'); h.className='plb-list-head'; h.textContent=T('plugin.player.pl_old','Anciens fichiers du player — un clic les importe dans la base');
+        listsPop.appendChild(h);
+        old.forEach(l=>row(l.name, T('plugin.player.pl_n','{n} élément(s)').replace('{n}', l.items), ()=>importOld(l.name),
+                           T('plugin.player.pl_old_tip','Importer dans la base des médias, puis charger')));
+      }
     }
     listsBtn.onclick=(e)=>{ e.stopPropagation(); if(listsPop.hidden) openLists(); else listsPop.hidden=true; };
 

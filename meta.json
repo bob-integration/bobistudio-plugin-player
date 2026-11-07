@@ -1,7 +1,13 @@
 {
-  "version": "0.41.26",
+  "version": "0.41.27",
   "date": "2026-11-07",
   "changes": {
+    "Playlists de la base des médias (0.41.27)": [
+      "Les playlists sont des fiches de la base des médias (décision du 07/11) : elles se rangent dans les bins, se cherchent, se partagent et servent à tous les players. La bibliothèque du player les montre ; double-clic ou glisser sur le player : la playlist s'y charge.",
+      "Enregistrer met à jour la même fiche quand le nom ne change pas, et en crée une nouvelle sinon : une autre playlist n'est jamais écrasée. Charger ▾ liste les playlists de la base, puis les anciens fichiers du dossier Playlist du player : un clic les importe dans la base, rangées dans le projet du player, et les charge.",
+      "Nouvel état « Fiche de la playlist dans la base ». Les macros chargent une playlist de la base dans un player (Base des médias → « Charger une playlist dans un player »).",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Playlist : nouvelle, déplacer, enregistrer (0.41.26)": [
       "« Nouvelle » : vide le player par défaut (la playlist, le suivant et le média ; noir à l'antenne), avec l'option de garder le média en lecture, qui continue hors playlist. Une fenêtre prévient quand la playlist en cours n'est pas enregistrée (décisions du 07/11).",
       "Déplacer des lignes : poignée ⠿ à glisser, au doigt comme à la souris, une ligne ou toute la sélection (Maj ou Ctrl/⌘ + clic) ; Alt+↑/↓ au clavier. La ligne à l'antenne et le suivant restent les mêmes : le player suit la ligne, pas son numéro.",

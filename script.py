@@ -319,6 +319,7 @@ state = {{
     "playlist":   [_pl_item(x) for x in (CONFIG.get("playlist") or [])],
     "pl_index":   -1,         # current playlist index, -1 = manual (no playlist)
     "pl_name":    "",         # playlist enregistrée / chargée en dernier ("" = nouvelle)
+    "pl_id":      "",         # sa fiche dans la base des médias ("" = aucune : nouvelle, ou ancien fichier)
     "_pl_saved":  "[]",       # signature (_pl_sig) de la playlist à son dernier enregistrement / chargement
     "pl_auto":    _as_bool(CONFIG.get("pl_auto"), default=True),  # auto-advance on EOF
     "pl_loop":    _as_bool(CONFIG.get("pl_loop"), default=False), # loop the whole playlist
@@ -598,7 +599,7 @@ def _save_playlist(name):
         with open(os.path.join(PLAYLIST_DIR, fn), "w", encoding="utf-8") as f:
             json.dump({{"name": fn[:-5], "version": 2, "items": items}}, f, ensure_ascii=False, indent=1)
         with state_lock:
-            state["pl_name"] = fn[:-5]; state["_pl_saved"] = _pl_sig(items)
+            state["pl_name"] = fn[:-5]; state["_pl_saved"] = _pl_sig(items); state["pl_id"] = ""
         return fn[:-5], None
     except Exception as e:
         return None, str(e)
@@ -620,7 +621,7 @@ def _load_playlist(name):
         with state_lock:
             state["playlist"] = items
             state["pl_index"] = -1
-            state["pl_name"] = fn[:-5]; state["_pl_saved"] = _pl_sig(items)
+            state["pl_name"] = fn[:-5]; state["_pl_saved"] = _pl_sig(items); state["pl_id"] = ""
             state["_ant_frames"] = 0; _native_antenna_reset()
         threading.Thread(target=_probe_playlist_durations, daemon=True).start()
         return items, None
@@ -3318,7 +3319,7 @@ def _state_doc():
         "in_point": s["in_point"], "out_point": s["out_point"],
         "range_loop": s["range_loop"],
         "playlist": pl_out, "pl_index": s["pl_index"],
-        "pl_name": s["pl_name"], "pl_dirty": _pl_sig(s["playlist"]) != s["_pl_saved"],
+        "pl_name": s["pl_name"], "pl_id": s["pl_id"], "pl_dirty": _pl_sig(s["playlist"]) != s["_pl_saved"],
         "pl_auto": s["pl_auto"], "pl_loop": s["pl_loop"],
         "end_action": s["end_action"], "audio": s["audio"],
         "monitor_output": bool(_nat.get("monitor")),
@@ -3512,6 +3513,16 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{"files": _list_files(), "recent": rec, "media_root": MEDIA_ROOT}})
         elif path == "/lists":
             self._reply(200, {{"lists": _list_playlists(), "dir": PLAYLIST_DIR}})
+        elif path == "/listfile":
+            # Contenu d'un ANCIEN fichier de playlist (dossier Playlist du volume), pour l'importer
+            # dans la base des médias depuis l'interface.
+            fn = _safe_list_name((self._qs().get("name") or [""])[0])
+            full = os.path.join(PLAYLIST_DIR, fn) if fn else ""
+            try:
+                with open(full, encoding="utf-8") as f:
+                    self._reply(200, {{"ok": True, "name": fn[:-5], "data": json.load(f)}})
+            except (OSError, ValueError) as e:
+                self._reply(404, {{"ok": False, "error": "playlist illisible : %s" % e}})
         elif path == "/thumb":
             qs = self._qs()
             with state_lock: cur = state["file"]
@@ -3756,7 +3767,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             # détaché de la playlist (pl_index -1).
             keep = bool(body.get("keep_current"))
             with state_lock:
-                state.update(playlist=[], pl_index=-1, queued=None, pl_name="", _pl_saved=_pl_sig([]),
+                state.update(playlist=[], pl_index=-1, queued=None, pl_name="", pl_id="", _pl_saved=_pl_sig([]),
                              _ant_frames=0)
                 if not keep:
                     state.update(file="", asset=None, title=None, in_point=None, out_point=None,
@@ -3765,6 +3776,14 @@ class ControlHandler(BaseHTTPRequestHandler):
             if not keep:
                 restart()
             self._reply(200, {{"ok": True, "kept": keep}})
+        elif path == "/pl_mark":
+            # La playlist chargée EST, telle quelle, la fiche {{id, name}} de la base des médias : l'interface
+            # vient de l'y enregistrer, ou de l'en charger (le conteneur n'écrit pas dans la base).
+            with state_lock:
+                state["pl_id"] = str(body.get("id") or "")
+                state["pl_name"] = str(body.get("name") or "")
+                state["_pl_saved"] = _pl_sig(state["playlist"])
+            self._reply(200, {{"ok": True}})
         elif path == "/pl_move":
             # DÉPLACER des lignes (glisser, Alt+↑/↓, macro) : {{indices:[…] | index, to}} (avant
             # l'entrée `to` de la liste d'origine) ou {{…, position}} (rang d'arrivée).

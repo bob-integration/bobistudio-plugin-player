@@ -374,10 +374,18 @@
   "plugin.player.pl_new_fail": "New playlist refused: ",
   "plugin.player.pl_save_title": "Save the playlist",
   "plugin.player.pl_name_lbl": "Name",
-  "plugin.player.pl_exists": "Another playlist already has this name: it will be replaced.",
+  "plugin.player.pl_exists": "Another playlist already has this name.",
   "plugin.player.pl_untitled": "Untitled",
   "plugin.player.pl_dirty_tip": "Changed since it was saved",
   "plugin.player.grip_tip": "Drag to move (Alt+↑/↓ on the keyboard)",
   "plugin.player.pl_move_fail": "Move refused: ",
-  "plugin.player.cancel": "Cancel"
+  "plugin.player.cancel": "Cancel",
+  "plugin.player.load_pl_act": "Load the playlist",
+  "plugin.player.pl_replace_confirm": "The current playlist is not saved: replace it?",
+  "plugin.player.pl_lost": "{n} item(s) not found or outside your projects",
+  "plugin.player.pl_imp_fail": "Import refused: ",
+  "plugin.player.loading": "Loading…",
+  "plugin.player.pl_n": "{n} item(s)",
+  "plugin.player.pl_old": "Old player files — one click imports them into the library",
+  "plugin.player.pl_old_tip": "Import into the media library, then load"
 }
