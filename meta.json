@@ -1,7 +1,10 @@
 {
-  "version": "0.41.27",
-  "date": "2026-11-07",
+  "version": "0.41.28",
+  "date": "2026-11-09",
   "changes": {
+    "Image minimale déclarée (0.41.28)": [
+      "Le player déclare l'image bobi-media 0.28.2 dont il a besoin (sortie key, bobiplayout 0.3.4) : un déploiement sur un nœud plus ancien est refusé avec un lien vers la construction de l'image, au lieu d'un conteneur qui démarre puis échoue. Le placement et la migration écartent ces nœuds. Aucun changement du script."
+    ],
     "Playlists de la base des médias (0.41.27)": [
       "Les playlists sont des fiches de la base des médias (décision du 07/11) : elles se rangent dans les bins, se cherchent, se partagent et servent à tous les players. La bibliothèque du player les montre ; double-clic ou glisser sur le player : la playlist s'y charge.",
       "Enregistrer met à jour la même fiche quand le nom ne change pas, et en crée une nouvelle sinon : une autre playlist n'est jamais écrasée. Charger ▾ liste les playlists de la base, puis les anciens fichiers du dossier Playlist du player : un clic les importe dans la base, rangées dans le projet du player, et les charge.",
