@@ -937,6 +937,9 @@ def _growing_info(path):
 # relu en entier (700/700 trames), seek, fin exacte au clos, 1080p50 et 1080i25.
 _AVID_SCHEME = "bobiavid://"
 _VC3_HEAD = bytes.fromhex("0000028001")
+# NOT the bus write size: this is the read unit of the Avid MXF audio FILES (bobigrowsrc units mode,
+# 20 ms ~ one video frame of PCM). The core setting mxl_audio_grain_us (bobimxl.audio_grain) does not
+# apply: the bus audio is written by the native bobiplayout element, not by this script.
 _AVID_AUNIT = 960                     # échantillons par tampon audio (20 ms à 48 kHz)
 
 

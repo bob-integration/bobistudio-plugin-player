@@ -1,7 +1,10 @@
 {
-  "version": "0.41.28",
+  "version": "0.41.29",
   "date": "2026-11-09",
   "changes": {
+    "Grain audio : commentaire (0.41.29)": [
+      "Commentaire seulement : la taille audio Avid (_AVID_AUNIT) est l'unité de lecture des fichiers, pas celle du bus ; le réglage mxl_audio_grain_us ne s'y applique pas. Aucun changement de comportement."
+    ],
     "Image minimale déclarée (0.41.28)": [
       "Le player déclare l'image bobi-media 0.28.2 dont il a besoin (sortie key, bobiplayout 0.3.4) : un déploiement sur un nœud plus ancien est refusé avec un lien vers la construction de l'image, au lieu d'un conteneur qui démarre puis échoue. Le placement et la migration écartent ces nœuds. Aucun changement du script."
     ],
