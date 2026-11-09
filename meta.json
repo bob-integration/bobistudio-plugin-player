@@ -1,7 +1,10 @@
 {
-  "version": "0.41.29",
+  "version": "0.41.30",
   "date": "2026-11-09",
   "changes": {
+    "Version minimale du cœur déclarée (0.41.30)": [
+      "Le manifeste déclare `requires.core_min` = 0.9.14 : l'orchestrateur refuse de l'installer sur un cœur plus ancien et le dit. Valeur = le cœur avec lequel la version précédente a été faite. Rien ne change dans le conteneur : rien à redéployer."
+    ],
     "Grain audio : commentaire (0.41.29)": [
       "Commentaire seulement : la taille audio Avid (_AVID_AUNIT) est l'unité de lecture des fichiers, pas celle du bus ; le réglage mxl_audio_grain_us ne s'y applique pas. Aucun changement de comportement."
     ],
