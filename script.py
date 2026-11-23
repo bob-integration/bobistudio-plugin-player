@@ -1532,6 +1532,22 @@ def _grid_rt_state():
     return dict(rt_priority=0, rt_priority_error=err or "grid thread not found")
 
 
+def _rt_keep_only_grid():
+    """Every thread of this process in SCHED_FIFO, except the element's grid, back to SCHED_OTHER."""
+    for tid in os.listdir("/proc/self/task"):
+        try:
+            t = int(tid)
+            with open("/proc/self/task/%s/comm" % tid) as f:
+                if f.read().strip() == _GRID_COMM:
+                    continue
+            if os.sched_getscheduler(t) == os.SCHED_FIFO:
+                os.sched_setscheduler(t, os.SCHED_OTHER, os.sched_param(0))
+        except FileNotFoundError:
+            continue                                        # thread gone meanwhile
+        except (OSError, ValueError) as e:
+            log("player: thread %s not dropped back to normal priority (%s)" % (tid, e), "warning")
+
+
 def _native_start():
     """Pipeline permanent + élément + fil de synchronisation. Une fois, au démarrage."""
     pipe = Gst.Pipeline.new("playout")
@@ -1559,11 +1575,13 @@ def _native_start():
     po.set_property("queue-frames", _native_queue_frames())
     pipe.add(po)
     pipe.get_bus().set_sync_handler(_native_stream_status)
-    # REAL-TIME PRIORITY (0.41.31): the element spawns its grid thread (Rust, `bobiplayout-grille`)
+    # REAL-TIME PRIORITY (0.41.31, helpers dropped 0.41.32): the element spawns its grid thread (Rust, `bobiplayout-grille`)
     # inside READY→PAUSED, on the thread calling set_state, and a thread inherits its creator's
     # policy. So this thread is promoted for the state change only, then dropped back: the grid stays
     # in SCHED_FIFO, nothing else does (the pipeline holds no deck yet, decks are added later by
-    # normal threads). What is published is read on the grid thread itself (_grid_rt_state).
+    # normal threads). The same state change also starts a helper of the element (measured on #1289,
+    # 2026-11-23: one thread asleep in epoll_wait, created at NULL→READY): every FIFO thread but the
+    # grid is dropped back too (_rt_keep_only_grid). What is published is read on the grid thread.
     _rt = hasattr(bobimxl, "rt_promote")
     if _rt:
         bobimxl.rt_promote(RT_PRIORITY)
@@ -1573,6 +1591,7 @@ def _native_start():
     finally:
         if _rt:
             bobimxl.rt_release()
+            _rt_keep_only_grid()
     _nat["pipe"], _nat["po"] = pipe, po
     threading.Thread(target=_native_bus, daemon=True).start()
     log("moteur NATIF : bobiplayout en service (%dx%d %d/%d %s, %s bits)" % (

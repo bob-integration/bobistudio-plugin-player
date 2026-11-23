@@ -1,7 +1,10 @@
 {
-  "version": "0.41.31",
+  "version": "0.41.32",
   "date": "2026-11-23",
   "changes": {
+    "Seule la grille reste en temps réel (0.41.32)": [
+      "Un fil annexe de l'élément bobiplayout, créé au même démarrage que la grille, héritait aussi de la priorité temps réel (relevé sur #1289). Il repasse en priorité normale : seule la grille de sortie reste prioritaire."
+    ],
     "Grille de sortie en priorité temps réel (0.41.31)": [
       "Le fil qui cadence la sortie (grille de l'élément bobiplayout) passe en priorité temps réel, au chiffre que l'orchestrateur donne au rôle « programme » (5). Les décodeurs, le serveur et l'habillage restent en priorité normale. La priorité publiée est lue sur le fil de grille lui-même ; la fiche du conteneur l'affiche."
     ],
