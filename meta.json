@@ -1,7 +1,10 @@
 {
-  "version": "0.41.30",
-  "date": "2026-11-09",
+  "version": "0.41.31",
+  "date": "2026-11-23",
   "changes": {
+    "Grille de sortie en priorité temps réel (0.41.31)": [
+      "Le fil qui cadence la sortie (grille de l'élément bobiplayout) passe en priorité temps réel, au chiffre que l'orchestrateur donne au rôle « programme » (5). Les décodeurs, le serveur et l'habillage restent en priorité normale. La priorité publiée est lue sur le fil de grille lui-même ; la fiche du conteneur l'affiche."
+    ],
     "Version minimale du cœur déclarée (0.41.30)": [
       "Le manifeste déclare `requires.core_min` = 0.9.14 : l'orchestrateur refuse de l'installer sur un cœur plus ancien et le dit. Valeur = le cœur avec lequel la version précédente a été faite. Rien ne change dans le conteneur : rien à redéployer."
     ],

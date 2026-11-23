@@ -1510,6 +1510,28 @@ def _key_flow_remove():
         log("sortie key : flux %s non retiré (%s)" % (KEY_SHM, e), "warning")
 
 
+RT_PRIORITY = bobimxl.rt_priority(CONFIG) if hasattr(bobimxl, "rt_promote") else 0
+_GRID_COMM = "bobiplayout-gri"                 # thread name "bobiplayout-grille", cut to 15 by the kernel
+
+
+def _grid_rt_state():
+    """rt_priority / rt_priority_error as OBTAINED by the element's grid thread, read in /proc."""
+    if not hasattr(bobimxl, "rt_promote"):
+        return dict(rt_priority=0, rt_priority_error="orchestrator too old: no bobimxl.rt_promote")
+    err = bobimxl.rt_state()["rt_priority_error"]
+    try:
+        for tid in os.listdir("/proc/self/task"):
+            with open("/proc/self/task/%s/comm" % tid) as f:
+                if f.read().strip() != _GRID_COMM:
+                    continue
+            t = int(tid)
+            fifo = os.sched_getscheduler(t) == os.SCHED_FIFO
+            return dict(rt_priority=os.sched_getparam(t).sched_priority if fifo else 0, rt_priority_error=err)
+    except (OSError, ValueError) as e:
+        return dict(rt_priority=0, rt_priority_error=err or str(e))
+    return dict(rt_priority=0, rt_priority_error=err or "grid thread not found")
+
+
 def _native_start():
     """Pipeline permanent + élément + fil de synchronisation. Une fois, au démarrage."""
     pipe = Gst.Pipeline.new("playout")
@@ -1537,8 +1559,20 @@ def _native_start():
     po.set_property("queue-frames", _native_queue_frames())
     pipe.add(po)
     pipe.get_bus().set_sync_handler(_native_stream_status)
-    if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
-        log("moteur natif : le pipeline refuse de démarrer", "error")
+    # REAL-TIME PRIORITY (0.41.31): the element spawns its grid thread (Rust, `bobiplayout-grille`)
+    # inside READY→PAUSED, on the thread calling set_state, and a thread inherits its creator's
+    # policy. So this thread is promoted for the state change only, then dropped back: the grid stays
+    # in SCHED_FIFO, nothing else does (the pipeline holds no deck yet, decks are added later by
+    # normal threads). What is published is read on the grid thread itself (_grid_rt_state).
+    _rt = hasattr(bobimxl, "rt_promote")
+    if _rt:
+        bobimxl.rt_promote(RT_PRIORITY)
+    try:
+        if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            log("moteur natif : le pipeline refuse de démarrer", "error")
+    finally:
+        if _rt:
+            bobimxl.rt_release()
     _nat["pipe"], _nat["po"] = pipe, po
     threading.Thread(target=_native_bus, daemon=True).start()
     log("moteur NATIF : bobiplayout en service (%dx%d %d/%d %s, %s bits)" % (
@@ -1560,6 +1594,8 @@ def _native_stream_status(_bus, msg):
         try:
             kind, _owner = msg.parse_stream_status()
             if kind == Gst.StreamStatusType.ENTER:     # posté DEPUIS le fil qui démarre
+                if hasattr(bobimxl, "rt_release"):
+                    bobimxl.rt_release()               # never FIFO, whoever started it (cf. _native_start)
                 os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), _STREAM_NICE)
         except Exception:
             pass
@@ -3417,6 +3453,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
         # Avance des index émis sur la grille TAI (bobimxl.index_report, grid_ms en ms signées, positif =
         # futur) : seul témoin d'une sortie écrite dans le futur, la cadence restant parfaite.
         payload["index_ahead"] = bobimxl.index_report()
+        if _nat.get("po") is not None:
+            payload.update(_grid_rt_state())
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(payload).encode())
     def log_message(self, *a): pass
