@@ -2094,6 +2094,13 @@ def _native_on_switch(newname):
         threading.Thread(target=_native_remove_deck, args=(old,), daemon=True).start()
 
 
+# DEADLINE WITNESS (P1, 2026-11-23): the common block read by the orchestrator. The deadline
+# loop is the grid thread of the Rust element, out of Python's reach: no done() is possible, so
+# only skipped grid slots count (delta of `slots-missed`); cycles stay 0 and late_* None.
+_DW = (bobimxl.DeadlineWitness(FPS_DEN / FPS_NUM) if hasattr(bobimxl, "DeadlineWitness") else None)
+_dw_last = [None, 0]          # element the counter belongs to, its last value (reset per element)
+
+
 def _native_sync():
     """État du player → élément ; compteurs de l'élément → métriques ; fin de clip ; armement."""
     po = _nat["po"]
@@ -2169,6 +2176,11 @@ def _native_sync():
                 metrics["fps"] = metrics["element_fps"]
             metrics["fresh_fps"] = round(po.get_property("fresh-fps"), 1)
             metrics["slots_missed"] = po.get_property("slots-missed")
+            if _DW is not None:
+                _sm = metrics["slots_missed"]
+                if _dw_last[0] is not po or _sm < _dw_last[1]:
+                    _dw_last[0] = po; _dw_last[1] = 0   # new element: its counter restarts at 0
+                _DW.skipped(_sm - _dw_last[1]); _dw_last[1] = _sm
             metrics["repeated_frames"] = po.get_property("repeated-frames")
             metrics["deck_switches"] = po.get_property("deck-switches")
             metrics["levels"] = [float(x) for x in (po.get_property("audio-levels") or "").split(",") if x]
@@ -3474,6 +3486,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
         payload["index_ahead"] = bobimxl.index_report()
         if _nat.get("po") is not None:
             payload.update(_grid_rt_state())
+        if _DW is not None:
+            payload["deadline"] = _DW.report()       # cf. DEADLINE WITNESS
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(payload).encode())
     def log_message(self, *a): pass

@@ -1,7 +1,10 @@
 {
-  "version": "0.41.32",
+  "version": "0.41.33",
   "date": "2026-11-23",
   "changes": {
+    "Témoin d'échéance (0.41.33)": [
+      "Le player publie le bloc commun `deadline` sur :8080. La grille de sortie vit dans l'élément bobiplayout, hors de portée du script : seuls les créneaux sautés y sont comptés, pas le retard de chaque trame. L'orchestrateur le relève : un player Dédié n'est garanti que s'il n'a manqué aucune échéance en 24 h."
+    ],
     "Seule la grille reste en temps réel (0.41.32)": [
       "Un fil annexe de l'élément bobiplayout, créé au même démarrage que la grille, héritait aussi de la priorité temps réel (relevé sur #1289). Il repasse en priorité normale : seule la grille de sortie reste prioritaire."
     ],
