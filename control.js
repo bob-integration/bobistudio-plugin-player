@@ -706,6 +706,9 @@ window.MXLPlugins["player"] = {
         cells+=`<td>${tag}</td><td><button class="plb-pl-del" title="${T('plugin.player.remove_tip','Retirer')}">✕</button></td>`;
         tr.innerHTML=cells;
         tr.onclick=(ev)=>{
+          // A click on a row's own control (Loop, Pause fin, ✕) is not a selection: selecting redrew
+          // the table, the checkbox was replaced before its change fired, and nothing was saved (2026-12-06).
+          if(ev.target.closest('input, button, select')) return;
           if(ev.shiftKey || ev.ctrlKey || ev.metaKey){        // ajoute / retire ; référence = dernier cliqué
             if(!plMulti.size && plSel>=0) plMulti.add(plSel);
             if(plMulti.has(i)){ plMulti.delete(i); plSel = plMulti.size ? [...plMulti].pop() : -1; }

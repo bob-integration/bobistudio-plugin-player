@@ -1,7 +1,10 @@
 {
-  "version": "0.41.34",
+  "version": "0.41.35",
   "date": "2026-12-06",
   "changes": {
+    "Loop et Pause fin cliquables dans la playlist (0.41.35)": [
+      "Un clic sur les cases Loop ou Pause fin d'une ligne de la playlist sélectionnait la ligne et redessinait la table avant que la case ne change : rien n'était enregistré. La ligne ignore désormais les clics sur ses propres contrôles."
+    ],
     "Version au format sur un autre nœud (0.41.34)": [
       "Le player lisait la version présente sur son nœud, même pas au format de la sortie, alors que la bonne version existait sur un autre nœud. Au chargement, il propose désormais de copier la bonne version (copie vérifiée), puis la lit, ou de lire la copie locale avec conversion à la volée. Sans aucune copie sur place, la bonne version est copiée d'office."
     ],
