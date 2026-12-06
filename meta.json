@@ -1,7 +1,10 @@
 {
-  "version": "0.41.35",
+  "version": "0.41.36",
   "date": "2026-12-06",
   "changes": {
+    "Accents dans l'OSD (0.41.36)": [
+      "L'OSD écrivait les titres avec la police embarquée de Pillow, qui n'a que l'ASCII : « Dégradé.mp4 » sortait « D□grad□.mp4 » à l'antenne. Il charge désormais DejaVu Sans, présente dans l'image média (sinon Liberation Sans, sinon l'ancienne police)."
+    ],
     "Loop et Pause fin cliquables dans la playlist (0.41.35)": [
       "Un clic sur les cases Loop ou Pause fin d'une ligne de la playlist sélectionnait la ligne et redessinait la table avant que la case ne change : rien n'était enregistré. La ligne ignore désormais les clics sur ses propres contrôles."
     ],

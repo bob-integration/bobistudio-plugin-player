@@ -2794,14 +2794,27 @@ def _osd_dims(o):
 _osd_fonts = {{}}
 
 
+# A full font first: Pillow's embedded one has no glyph outside ASCII — « Dégradé.mp4 » showed as
+# « D□grad□.mp4 » on air (2026-12-06). DejaVu is in the media image (bobi-media 0.28.3, measured).
+_OSD_FONT_FILES = ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                   "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
+
+
 def _osd_font(px):
     from PIL import ImageFont
     f = _osd_fonts.get(px)
     if f is None:
-        try:
-            f = ImageFont.load_default(size=px)        # Pillow ≥ 10.1 : police vectorielle embarquée
-        except TypeError:
-            f = ImageFont.load_default()
+        for path in _OSD_FONT_FILES:
+            try:
+                f = ImageFont.truetype(path, px)
+                break
+            except OSError:
+                continue
+        if f is None:
+            try:
+                f = ImageFont.load_default(size=px)    # Pillow ≥ 10.1 : police vectorielle embarquée (ASCII)
+            except TypeError:
+                f = ImageFont.load_default()
         _osd_fonts[px] = f
     return f
 
