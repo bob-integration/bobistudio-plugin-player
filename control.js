@@ -302,8 +302,8 @@ window.MXLPlugins["player"] = {
     // au plus une fois par seconde ; l'interrogation s'arrête à la fin et au démontage.
     const sleep = ms => new Promise(r=>setTimeout(r, ms));
     let _gone=false;
-    async function fetchAsset(aid, onProg){
-      const r=await fetch('/api/media/fetch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vmid, asset_id:aid})});
+    async function fetchAsset(aid, onProg, version){
+      const r=await fetch('/api/media/fetch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(version ? {vmid, asset_id:aid, version} : {vmid, asset_id:aid})});
       const d=await r.json().catch(()=>({}));
       if(!r.ok || d.ok===false) return {ok:false, busy:r.status===409, error:d.error||('HTTP '+r.status)};
       if(d.state==='done') return {ok:true, path:d.path};
@@ -346,7 +346,38 @@ window.MXLPlugins["player"] = {
           confirmLabel:T('plugin.player.fmt_confirm_ok','Charger quand même'), cancelLabel:T('plugin.player.fmt_confirm_cancel','Annuler')});
         if(!ok) return;
       }
-      const r=await api('/drop', e); const d=await r.json().catch(()=>({}));
+      // The version at the output's format may be on another node while another version is here:
+      // the player read the local one, converted on the fly (640×360 H.264, 2026-12-06). Choice:
+      // copy the right version here (the player then re-reads its volume and takes it), or read the
+      // local one. Nothing here at all: the right version is the one copied.
+      let body=e;
+      const a=e.asset && !retried ? assetOfEntry(e) : null, bv=a ? bestVersion(a) : null;
+      if(bv && bv.key && Array.isArray(a.local_versions) && !a.local_versions.includes(bv.key)){
+        const the=k=>k==='original' ? T('plugin.player.ver_the_original','l\'original') : T('plugin.player.ver_the_copy','la version {k}').replace('{k}', k);
+        const here=a.local_versions, vl=the(bv.key);
+        let copy=true;
+        if(here.length && window.mxlConfirm){
+          const hv=here.includes('original') ? 'original' : here[0];
+          const gaps=formatGaps(hv==='original' ? techInfo(a.tech) : vInfo((a.version_video||{})[hv]));
+          const c=await window.mxlConfirm({title:T('plugin.player.ver_choice_t','Version au format sur un autre nœud'),
+            message:T('plugin.player.ver_choice','« {n} » : {v}, au format de la sortie, est sur {nodes}. Ce nœud a {h}{g} : la lire impose une conversion à la volée, sans garantie de fluidité.')
+              .replace('{n}', name).replace('{v}', vl).replace('{nodes}', ((a.version_nodes||{})[bv.key]||[]).join(', ') || '?')
+              .replace('{h}', the(hv)).replace('{g}', gaps.length ? ' (' + gaps.join(' · ') + ')' : ''),
+            confirmLabel:T('plugin.player.ver_choice_copy','Copier {v}').replace('{v}', vl),
+            altLabel:T('plugin.player.ver_choice_local','Lire la copie locale'),
+            cancelLabel:T('plugin.player.fmt_confirm_cancel','Annuler')});
+          if(!c) return;
+          copy = c===true;
+        }
+        if(copy){
+          toast(T('plugin.player.fetching_ver','« {n} » : copie de {v} sur ce nœud (copie vérifiée)…').replace('{n}', name).replace('{v}', vl),'info');
+          const f=await fetchAsset(e.asset, null, bv.key);
+          if(f.gone) return;
+          if(!f.ok){ toast(f.error || T('plugin.player.offline','hors ligne'),'error'); return; }
+          body={...e, rescan:true};
+        }
+      }
+      const r=await api('/drop', body); const d=await r.json().catch(()=>({}));
       if(r.status===409 && d.missing && e.asset && !retried){
         toast(T('plugin.player.fetching_toast','« {n} » n\'est pas sur ce nœud : rapatriement (copie vérifiée)…').replace('{n}', name),'info');
         const f=await fetchAsset(e.asset);

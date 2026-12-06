@@ -807,6 +807,18 @@ def _entry_path_now(it):
     return f
 
 
+def _rescan_asked(body):
+    """`rescan` (0.41.34): the console just copied here the version at the output's format, while
+    another version was already here — the index still pointed at that one and the player read it
+    (640×360 converted on the fly, 2026-12-06). Re-read the volume before resolving the media."""
+    if not body.get("rescan"):
+        return
+    try:
+        _asset_refresh()
+    except Exception as e:                                       # noqa: BLE001
+        log("index des médias : %s" % e, "warning")
+
+
 def _entry_avail(it):
     """« here » (lisible ici) | « missing » (pas de copie sur ce nœud : à rapatrier)."""
     f = it.get("file") or ""
@@ -3733,6 +3745,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             # fait foi) ; `title` = titre de la fiche, pour l'OSD. Sans copie ici : 409 `missing`,
             # la console rapatrie (copie vérifiée) puis recharge.
             item = _adopt_identity([_pl_item(body)])[0]
+            _rescan_asked(body)
             f = _entry_path_now(item)
             if not f:
                 return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),
@@ -3751,6 +3764,7 @@ class ControlHandler(BaseHTTPRequestHandler):
         elif path == "/drop":
             # GLISSER un média sur le player : règle d'antenne (cf. _drop).
             item = _adopt_identity([_pl_item(body)])[0]
+            _rescan_asked(body)
             f = _entry_path_now(item)
             if not f:
                 return self._reply(409 if item["asset"] else 400, {{"ok": False, "missing": bool(item["asset"]),

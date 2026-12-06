@@ -1,7 +1,10 @@
 {
-  "version": "0.41.33",
-  "date": "2026-11-23",
+  "version": "0.41.34",
+  "date": "2026-12-06",
   "changes": {
+    "Version au format sur un autre nœud (0.41.34)": [
+      "Le player lisait la version présente sur son nœud, même pas au format de la sortie, alors que la bonne version existait sur un autre nœud. Au chargement, il propose désormais de copier la bonne version (copie vérifiée), puis la lit, ou de lire la copie locale avec conversion à la volée. Sans aucune copie sur place, la bonne version est copiée d'office."
+    ],
     "Témoin d'échéance (0.41.33)": [
       "Le player publie le bloc commun `deadline` sur :8080. La grille de sortie vit dans l'élément bobiplayout, hors de portée du script : seuls les créneaux sautés y sont comptés, pas le retard de chaque trame. L'orchestrateur le relève : un player Dédié n'est garanti que s'il n'a manqué aucune échéance en 24 h."
     ],
