@@ -1,7 +1,13 @@
 {
-  "version": "0.41.36",
-  "date": "2026-12-06",
+  "version": "0.41.37",
+  "date": "2026-12-09",
   "changes": {
+    "Une seule façon de nommer un format vidéo (0.41.37)": [
+      "L'étiquette de sortie du player affichait « 1920×1080 25i » là où tout le reste du produit dit « 1080i50 » pour le même signal : elle comptait les TRAMES quand le réglage du site, app/video_formats.py et le métier comptent les CHAMPS. Ce n'était donc pas une autre typographie mais un autre NOMBRE, et il partait dans cinq phrases vues par l'exploitant (menu de transcodage, « Pas au format de la sortie », avertissement de playlist).",
+      "Les étiquettes passent maintenant par la source unique `window.videoFormatLabel` ; les trois copies de la règle ×2 champs↔trames (comparaison de balayage, clé de version, cadence du transcodeur) viennent de `videoFormatFromFrameRate`.",
+      "`outCadence()` devient `outCadenceTranscodeur()` : c'est la cadence que le transcodeur attend (« 50i », lettre en suffixe), pas une étiquette d'écran — les deux se ressemblaient assez pour qu'on les confonde.",
+      "Un format PsF s'affiche « 1080p25 PsF » : il transporte des trames progressives, mais ce n'est pas un progressif comme un autre sur le fil."
+    ],
     "Accents dans l'OSD (0.41.36)": [
       "L'OSD écrivait les titres avec la police embarquée de Pillow, qui n'a que l'ASCII : « Dégradé.mp4 » sortait « D□grad□.mp4 » à l'antenne. Il charge désormais DejaVu Sans, présente dans l'image média (sinon Liberation Sans, sinon l'ancienne police)."
     ],

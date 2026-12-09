@@ -146,7 +146,12 @@ window.MXLPlugins["player"] = {
     function outFormat(){ const o=S.output||{}, r=Array.isArray(o.rate) && o.rate[1] ? o.rate[0]/o.rate[1] : (+o.fps||0);
       return {w:+o.width||0, h:+o.height||0, fps:r, il:String(o.scan||'').startsWith('interlaced')}; }
     const fmtRate = f => String(Math.round(f*100)/100);
-    const outLabel = o => `${o.w}×${o.h} ${fmtRate(o.fps)}${o.il ? 'i' : 'p'}`;
+    // ★ `outFormat().fps` compte les TRAMES. Cette étiquette-ci affichait donc « 1920×1080 25i »
+    // là où tout le reste du produit dit « 1080i50 » pour le MÊME signal — un autre nombre, pas
+    // seulement une autre typographie, et elle part dans cinq phrases vues par l'exploitant
+    // (menu de transcodage, « Pas au format de la sortie », avertissement de playlist).
+    // Une seule façon de parler depuis le 2026-12-09 : cf. static/video_formats.js.
+    const outLabel = o => window.videoFormatLabel(window.videoFormatFromFrameRate(o));
     function formatGaps(i){
       const o=outFormat(); if(!i || !i.width || !o.w) return [];
       const g=[];
@@ -155,7 +160,10 @@ window.MXLPlugins["player"] = {
       // `fps` = cadence d'IMAGES des deux côtés. Un 1080i50 (25 images) sur une sortie 1080p50 a la
       // même cadence de champs : seul le BALAYAGE diffère, et c'est lui qu'on signale.
       const il = i.scan==='i', scanGap = !!i.scan && il!==o.il;
-      const sameFields = scanGap && (il ? Math.abs(2*i.fps-o.fps)<0.01 : Math.abs(i.fps-2*o.fps)<0.01);
+      // Comparaison en CHAMPS : le ×2 vient de la source unique (static/video_formats.js), il n'est
+      // pas réécrit ici — quatre copies de cette règle traînaient dans le produit avant le 09/12.
+      const champs = f => Number(window.videoFormatFromFrameRate(f).fps) || 0;
+      const sameFields = scanGap && Math.abs(champs({fps:i.fps, scan:i.scan}) - champs(o)) < 0.01;
       if(i.fps>0 && o.fps>0 && Math.abs(i.fps-o.fps)>0.01 && !sameFields)
         g.push(T('plugin.player.fmt_gap_fps','{s} i/s au lieu de {o}').replace('{s}', fmtRate(i.fps)).replace('{o}', fmtRate(o.fps)));
       if(scanGap)
@@ -176,10 +184,14 @@ window.MXLPlugins["player"] = {
     // Clé de version d'une sortie au format du player : « hd1080p50 », « hd1080i50 », « uhd2160p2997 »…
     function outVersionKey(){ const o=outFormat();
       const cls = o.h>1080 ? 'uhd' : o.h>=720 ? 'hd' : 'sd';
-      const r = o.il ? 2*o.fps : o.fps;
+      const r = Number(window.videoFormatFromFrameRate(o).fps) || 0;   // CHAMPS, source unique
       return (cls + o.h + (o.il ? 'i' : 'p') + fmtRate(r).replace('.', '')).slice(0, 16); }
-    // Cadence au vocabulaire du transcodeur (« 50p », « 50i » compte les CHAMPS, « 29.97p »).
-    function outCadence(){ const o=outFormat(); return o.il ? fmtRate(2*o.fps)+'i' : fmtRate(o.fps)+'p'; }
+    // ★ VOCABULAIRE MACHINE, pas une étiquette d'écran : c'est la cadence telle que le TRANSCODEUR
+    // l'attend (« 50p », « 50i » qui compte les CHAMPS, « 29.97p »), avec la lettre en SUFFIXE.
+    // Ne pas l'afficher : le libellé lisible est `outLabel` (« 1080i50 »). Les deux se ressemblent
+    // assez pour qu'on les ait confondus — d'où le nom.
+    function outCadenceTranscodeur(){ const o=window.videoFormatFromFrameRate(outFormat());
+      return fmtRate(o.fps) + (o.scan === 'i' ? 'i' : 'p'); }
     // Format de diffusion : XDCAM HD422 (MPEG-2 50 Mb/s, le plus léger à décoder) quand la taille
     // le permet, ProRes 422 sinon (taille libre, entrelacé possible).
     function outPreset(){ const o=outFormat();
@@ -194,7 +206,7 @@ window.MXLPlugins["player"] = {
       try{
         const r=await fetch('/api/transcode-farm/jobs',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({source:{kind:'asset', asset_id:a.id, version:'original'}, type:'video',
-                               params:{preset:outPreset(), width:o.w, height:o.h, cadence:outCadence(), version:key}})});
+                               params:{preset:outPreset(), width:o.w, height:o.h, cadence:outCadenceTranscodeur(), version:key}})});
         const d=await r.json().catch(()=>({}));
         if(!r.ok || d.ok===false){ toast(d.error || ('HTTP '+r.status),'error'); return; }
         toast(T('plugin.player.tc_started','Transcodage lancé (job n° {j}) : la version « {k} » apparaîtra dans la fiche du média quand elle sera prête.').replace('{j}', d.id).replace('{k}', key),'info');
@@ -203,8 +215,8 @@ window.MXLPlugins["player"] = {
     function fmtDur(s){ if(!(s>0)) return '—'; s=Math.round(s); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
       return (h? h+':'+String(m).padStart(2,'0') : m)+':'+String(x).padStart(2,'0'); }
     function fmtFmt(i){ if(!i) return ''; if(!i.width) return i.audio&&i.audio.length ? T('plugin.player.lib_audio_only','audio seul') : '';
-      const r = i.fps ? (i.scan==='i' ? Math.round(i.fps*2)+'i' : (Math.round(i.fps*100)/100)+'p') : '';
-      return `${i.height||i.width}${r ? ' '+r : ''} ${String(i.vcodec||'').toUpperCase()}`.trim(); }
+      const r = window.videoRateToken(window.videoFormatFromFrameRate(i));
+      return `${i.height||i.width}${r} ${String(i.vcodec||'').toUpperCase()}`.trim(); }
     function fmtAudio(i){ if(!i) return ''; const a=i.audio||[]; if(!a.length) return '—';
       const mono=a.every(x=>x.channels===1), same=a.every(x=>x.channels===a[0].channels);
       if(mono) return a.length===1 ? 'mono' : `${a.length} × mono`;
