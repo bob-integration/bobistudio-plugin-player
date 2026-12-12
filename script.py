@@ -1072,7 +1072,7 @@ def _avid_head(name, v1, start_s=0.0, stop_s=None):
         b.add(a)
         b.add_pad(Gst.GhostPad.new("audio_%d" % k, a.get_static_pad("src")))
         srcs.append(a)
-    log("clip Avid %s : DNxHD %dx%d%s, unité %d o, %d piste(s) audio%s" % (
+    log("clip Avid %s : DNxHD %d×%d%s, unité %d o, %d piste(s) audio%s" % (
         os.path.basename(v1), lay["width"], lay["height"], "i" if lay["interlaced"] else "p", lay["fsize"],
         len(lay["audio"]), " — en cours d'enregistrement" if lay["recording"] else ""), "info")
     return b, srcs

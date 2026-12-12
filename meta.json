@@ -1,7 +1,11 @@
 {
-  "version": "0.41.37",
-  "date": "2026-12-09",
+  "version": "0.41.38",
+  "date": "2026-12-12",
   "changes": {
+    "Séparateur de la géométrie d'un clip dans le journal (0.41.38)": [
+      "Le journal d'ouverture d'un clip Avid écrivait « DNxHD 1920x1080i ». Il écrit « DNxHD 1920×1080i », comme le reste du produit.",
+      "Garde : section 6b de tests/verif_etiquette_format.py. Aucun changement de comportement : un journal."
+    ],
     "Une seule façon de nommer un format vidéo (0.41.37)": [
       "L'étiquette de sortie du player affichait « 1920×1080 25i » là où tout le reste du produit dit « 1080i50 » pour le même signal : elle comptait les TRAMES quand le réglage du site, app/video_formats.py et le métier comptent les CHAMPS. Ce n'était donc pas une autre typographie mais un autre NOMBRE, et il partait dans cinq phrases vues par l'exploitant (menu de transcodage, « Pas au format de la sortie », avertissement de playlist).",
       "Les étiquettes passent maintenant par la source unique `window.videoFormatLabel` ; les trois copies de la règle ×2 champs↔trames (comparaison de balayage, clé de version, cadence du transcodeur) viennent de `videoFormatFromFrameRate`.",
